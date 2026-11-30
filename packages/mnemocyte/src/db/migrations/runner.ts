@@ -8,6 +8,7 @@ import {
 	type PostgresTables,
 	quoteIdentifier,
 	regclass,
+	sqlStringLiteral,
 } from "../tables.js";
 import {
 	DEFAULT_TEXT_SEARCH_CONFIG,
@@ -616,8 +617,135 @@ async function inspect(
 	};
 }
 
+/** One change a migration step makes, in the order it makes them. */
+type Action =
+	| { readonly kind: "create-schema"; readonly schema: string }
+	| { readonly kind: "extension" }
+	| { readonly kind: "tracking-table" }
+	| { readonly kind: "use-schema"; readonly schema: string }
+	| { readonly kind: "run"; readonly name: string; readonly sql: string }
+	| {
+			readonly kind: "record";
+			readonly migrations: readonly BundledMigration[];
+			readonly as: "applied" | "adopted";
+	  };
+
+/** One step per numbered migration from `from` on. */
+function pendingSteps(from: number, schema: string | null): Action[][] {
+	return MIGRATIONS.slice(from).map((migration): Action[] => [
+		...(schema === null ? [] : [{ kind: "use-schema", schema } as const]),
+		{
+			kind: "run",
+			name: migration.name,
+			sql: qualifySelfReference(migration.sql, schema),
+		},
+		{ kind: "record", migrations: [migration], as: "applied" },
+	]);
+}
+
 /**
- * One locked transaction: inspect, then apply or adopt at most one step.
+ * Every step a run takes from what `inspect` found, one transaction each.
+ * A real run takes the first, inspects again and repeats; a dry run and the
+ * printed SQL take them all. With `portable` (printed SQL), a fresh install
+ * creates the schema, the tracking table and pgvector even when this
+ * database has them, so the file also works on another empty database.
+ */
+function planSteps(
+	found: Inspection,
+	tables: PostgresTables,
+	portable = false,
+): Action[][] {
+	const { schema } = tables;
+	switch (found.kind) {
+		case "tracked":
+			return pendingSteps(found.versions.length, schema);
+		case "untracked":
+			return [
+				[
+					...(found.trackingTable ? [] : [{ kind: "tracking-table" } as const]),
+					{
+						kind: "record",
+						migrations: MIGRATIONS.slice(0, found.installed + 1),
+						as: "adopted",
+					},
+				],
+				...pendingSteps(found.installed + 1, schema),
+			];
+		case "fresh": {
+			const step: Action[] = [];
+			if (schema !== null && (portable || !found.schema)) {
+				step.push({ kind: "create-schema", schema });
+			}
+			if (portable || !found.trackingTable) {
+				step.push({ kind: "tracking-table" });
+			}
+			// Before use-schema: CREATE EXTENSION without a SCHEMA clause
+			// installs into the first schema on search_path, which must not be
+			// Mnemocyte's.
+			if (portable || !found.pgvector) {
+				step.push({ kind: "extension" });
+			}
+			if (schema !== null) {
+				step.push({ kind: "use-schema", schema });
+			}
+			step.push(
+				{
+					kind: "run",
+					name: "0000_initial (fresh install)",
+					sql: renderInitialSchema(
+						found.dimensions,
+						found.textSearchConfig,
+						schema,
+					),
+				},
+				{ kind: "record", migrations: MIGRATIONS, as: "applied" },
+			);
+			return [step];
+		}
+	}
+}
+
+/** What `actions` apply, adopt and create, as `migrate()` reports it. */
+function summarize(actions: readonly Action[]): MigrateResult {
+	const result = nothing();
+	for (const action of actions) {
+		if (action.kind === "record") {
+			result[action.as].push(
+				...action.migrations.map((migration) => migration.name),
+			);
+		} else if (action.kind === "extension") {
+			result.extensionCreated = true;
+		} else if (action.kind === "create-schema") {
+			result.schemaCreated = true;
+		}
+	}
+	return result;
+}
+
+async function execute(
+	tx: SqlExecutor,
+	action: Action,
+	tables: PostgresTables,
+	options: SqlQueryOptions,
+): Promise<void> {
+	switch (action.kind) {
+		case "create-schema":
+			return createSchema(tx, action.schema, options);
+		case "extension":
+			return createVectorExtension(tx, options);
+		case "tracking-table":
+			return createTrackingTable(tx, tables, options);
+		case "use-schema":
+			return useSchema(tx, action.schema, options);
+		case "run":
+			return runStatements(tx, action.name, action.sql, options);
+		case "record":
+			await recordMigrations(tx, tables, action.migrations, options);
+	}
+}
+
+/**
+ * One locked transaction: inspect, then take the first planned step.
  * Under `READ COMMITTED` each statement after the lock sees what a
  * concurrent `migrate()` committed before releasing it, so a second caller
  * skips work the first one did.
@@ -629,111 +757,150 @@ async function migrateStep(
 ): Promise<MigrationStep> {
 	const options: SqlQueryOptions =
 		input.signal === undefined ? {} : { signal: input.signal };
-	const found = await inspect(tx, input, tables, options);
-	const { schema } = tables;
-
-	if (found.kind === "tracked") {
-		const next = MIGRATIONS[found.versions.length];
-		if (!next) {
-			return { ...nothing(), done: true };
-		}
-		if (schema !== null) {
-			await useSchema(tx, schema, options);
-		}
-		await runStatements(
-			tx,
-			next.name,
-			qualifySelfReference(next.sql, schema),
-			options,
-		);
-		await recordMigrations(tx, tables, [next], options);
-		return {
-			...nothing(),
-			applied: [next.name],
-			done: next.version + 1 === MIGRATIONS.length,
-		};
+	const steps = planSteps(await inspect(tx, input, tables, options), tables);
+	const [step] = steps;
+	if (step === undefined) {
+		return { ...nothing(), done: true };
 	}
-
-	if (found.kind === "untracked") {
-		if (!found.trackingTable) {
-			await createTrackingTable(tx, tables, options);
-		}
-		const adopted = await recordMigrations(
-			tx,
-			tables,
-			MIGRATIONS.slice(0, found.installed + 1),
-			options,
-		);
-		return {
-			...nothing(),
-			adopted,
-			done: found.installed + 1 === MIGRATIONS.length,
-		};
+	for (const action of step) {
+		await execute(tx, action, tables, options);
 	}
-
-	if (!found.schema && schema !== null) {
-		await createSchema(tx, schema, options);
-	}
-	if (!found.trackingTable) {
-		await createTrackingTable(tx, tables, options);
-	}
-	// Before useSchema: CREATE EXTENSION without a SCHEMA clause installs
-	// into the first schema on search_path, which must not be Mnemocyte's.
-	if (!found.pgvector) {
-		await createVectorExtension(tx, options);
-	}
-	if (schema !== null) {
-		await useSchema(tx, schema, options);
-	}
-	await runStatements(
-		tx,
-		"0000_initial (fresh install)",
-		renderInitialSchema(found.dimensions, found.textSearchConfig, schema),
-		options,
-	);
-	return {
-		applied: await recordMigrations(tx, tables, MIGRATIONS, options),
-		adopted: [],
-		extensionCreated: !found.pgvector,
-		schemaCreated: !found.schema,
-		done: true,
-	};
+	return { ...summarize(step), done: steps.length === 1 };
 }
 
 /**
- * The whole result of a run, from one read-only transaction. It takes the
- * advisory lock too, so it waits for a running `migrate()` step and reports
- * what is left after it.
+ * `inspect` in a read-only transaction. It takes the advisory lock too, so
+ * it waits for a running `migrate()` step and reports what is left after it.
  */
-async function dryRun(
+async function inspectReadOnly(
 	tx: SqlExecutor,
 	input: RunMigrationsInput,
 	tables: PostgresTables,
-): Promise<MigrateResult> {
+): Promise<Inspection> {
 	const options: SqlQueryOptions =
 		input.signal === undefined ? {} : { signal: input.signal };
 	// Must be the transaction's first statement. Any write, even one this
 	// code should never send, then fails instead of changing the database.
 	await tx.query("SET TRANSACTION READ ONLY", [], options);
-	const found = await inspect(tx, input, tables, options);
-	const names = MIGRATIONS.map((migration) => migration.name);
-	switch (found.kind) {
-		case "tracked":
-			return { ...nothing(), applied: names.slice(found.versions.length) };
-		case "untracked":
-			return {
-				...nothing(),
-				applied: names.slice(found.installed + 1),
-				adopted: names.slice(0, found.installed + 1),
-			};
-		case "fresh":
-			return {
-				applied: names,
-				adopted: [],
-				extensionCreated: !found.pgvector,
-				schemaCreated: !found.schema,
-			};
+	return inspect(tx, input, tables, options);
+}
+
+/** What {@link planPostgresMigrationSql} found, and the SQL for it. */
+export interface MigrationSql {
+	/**
+	 * `"fresh"` without Mnemocyte tables, `"untracked"` when they are not
+	 * recorded in `mnemocyte_migrations`, `"tracked"` otherwise.
+	 */
+	readonly from: "fresh" | "untracked" | "tracked";
+	/** The migrations the database already has, recorded or not. */
+	readonly installed: readonly string[];
+	/** The migrations the SQL applies (all of them for a fresh install). */
+	readonly applied: readonly string[];
+	/** The migrations the SQL records without running them. */
+	readonly adopted: readonly string[];
+	/**
+	 * The statements, each ending in `;`, for one transaction. Empty when
+	 * the schema is up to date.
+	 */
+	readonly statements: readonly string[];
+}
+
+/**
+ * Fails when the SQL runs outside one transaction: `set_config(…, true)`
+ * then ends with its own statement, and the bare names after it would
+ * resolve through the connection's own `search_path`.
+ */
+function schemaGuard(schema: string): string {
+	return `DO $$
+BEGIN
+	IF current_schema() IS DISTINCT FROM ${sqlStringLiteral(schema)} THEN
+		RAISE EXCEPTION 'Apply this SQL in one transaction: the search_path it sets lasts until the transaction ends, and without it the tables would not be in the ${schema} schema.';
+	END IF;
+END
+$$;`;
+}
+
+function withSemicolon(statement: string): string {
+	return statement.endsWith(";") ? statement : `${statement};`;
+}
+
+/**
+ * `steps` as SQL for another tool to run in one transaction. The advisory
+ * lock comes first, so the SQL and a `migrate()` take turns. pgvector and
+ * the schema come next, then the schema goes first on `search_path`, once,
+ * and the guard checks it. What may exist already says `IF NOT EXISTS`.
+ */
+function renderSteps(
+	steps: readonly (readonly Action[])[],
+	tables: PostgresTables,
+): string[] {
+	const actions = steps.flat();
+	if (actions.length === 0) {
+		return [];
 	}
+	const statements = [`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK_KEY});`];
+	if (actions.some((action) => action.kind === "extension")) {
+		statements.push("CREATE EXTENSION IF NOT EXISTS vector;");
+	}
+	for (const action of actions) {
+		if (action.kind === "create-schema") {
+			statements.push(
+				`CREATE SCHEMA IF NOT EXISTS ${quoteIdentifier(action.schema)};`,
+			);
+		}
+	}
+	const useSchemaAction = actions.find(
+		(action) => action.kind === "use-schema",
+	);
+	if (useSchemaAction !== undefined) {
+		const quoted = quoteIdentifier(useSchemaAction.schema);
+		statements.push(
+			`SELECT set_config(
+	'search_path',
+	CASE WHEN current_setting('search_path') = '' THEN ${sqlStringLiteral(quoted)}
+		ELSE ${sqlStringLiteral(`${quoted}, `)} || current_setting('search_path') END,
+	true
+);`,
+			schemaGuard(useSchemaAction.schema),
+		);
+	}
+	for (const action of actions) {
+		switch (action.kind) {
+			case "tracking-table":
+				statements.push(`CREATE TABLE IF NOT EXISTS ${tables.migrations} (
+	version integer PRIMARY KEY NOT NULL,
+	name text NOT NULL,
+	applied_at timestamp with time zone DEFAULT now() NOT NULL
+);`);
+				break;
+			case "run":
+				statements.push(...splitStatements(action.sql).map(withSemicolon));
+				break;
+			case "record": {
+				const rows = action.migrations.map(
+					(migration) =>
+						`\t(${migration.version}, ${sqlStringLiteral(migration.name)})`,
+				);
+				statements.push(
+					`INSERT INTO ${tables.migrations} (version, name) VALUES\n${rows.join(",\n")};`,
+				);
+				break;
+			}
+			default:
+				break;
+		}
+	}
+	return statements;
+}
+
+/** The whole result of a run, from one read-only transaction. */
+async function dryRun(
+	tx: SqlExecutor,
+	input: RunMigrationsInput,
+	tables: PostgresTables,
+): Promise<MigrateResult> {
+	const found = await inspectReadOnly(tx, input, tables);
+	return summarize(planSteps(found, tables).flat());
 }
 
 function toMigrationError(error: unknown): MnemocyteError {
@@ -746,6 +913,59 @@ function toMigrationError(error: unknown): MnemocyteError {
 			});
 }
 
+type SqlTransaction = <T>(fn: (tx: SqlExecutor) => Promise<T>) => Promise<T>;
+
+function requireTransaction(db: SqlExecutor): SqlTransaction {
+	const transaction = db.transaction?.bind(db);
+	if (transaction === undefined) {
+		throw new MnemocyteError({
+			message:
+				"migrate needs interactive transactions (SqlExecutor.transaction), which stateless HTTP drivers such as Neon's neon() function do not have. Migrate over a Pool on the same database (from @neondatabase/serverless or pg), or run mnemocyte migrate, which opens its own connection on DATABASE_URL_UNPOOLED (Neon) or DATABASE_URL.",
+			code: "CONFIG",
+			reason: "INVALID_OPTION",
+		});
+	}
+	return transaction;
+}
+
+/**
+ * The SQL a real `migrate()` would send to this database, read from one
+ * read-only transaction, for teams that apply migrations with their own
+ * tool. It includes the tracking table and its rows, so `migrate()` and
+ * `check` see the work as done afterwards. A fresh install also creates
+ * pgvector, the schema and the tracking table, with `IF NOT EXISTS`, so
+ * the SQL works on any empty database.
+ */
+export async function planPostgresMigrationSql(
+	db: SqlExecutor,
+	input: RunMigrationsInput,
+): Promise<MigrationSql> {
+	const transaction = requireTransaction(db);
+	const tables = input.tables ?? DEFAULT_TABLES;
+	throwIfAborted(input.signal);
+	let found: Inspection;
+	try {
+		found = await transaction((tx) => inspectReadOnly(tx, input, tables));
+	} catch (error) {
+		throw toMigrationError(error);
+	}
+	const steps = planSteps(found, tables, true);
+	const { applied, adopted } = summarize(steps.flat());
+	const names = MIGRATIONS.map((migration) => migration.name);
+	return {
+		from: found.kind,
+		installed:
+			found.kind === "tracked"
+				? names.slice(0, found.versions.length)
+				: found.kind === "untracked"
+					? names.slice(0, found.installed + 1)
+					: [],
+		applied,
+		adopted,
+		statements: renderSteps(steps, tables),
+	};
+}
+
 /**
  * Apply pending migrations, one transaction per migration, or with `dryRun`
  * report them from one read-only transaction. Requires an executor with
@@ -756,15 +976,7 @@ export async function runPostgresMigrations(
 	db: SqlExecutor,
 	input: RunMigrationsInput,
 ): Promise<MigrateResult> {
-	const transaction = db.transaction?.bind(db);
-	if (transaction === undefined) {
-		throw new MnemocyteError({
-			message:
-				"migrate needs interactive transactions (SqlExecutor.transaction), which stateless HTTP drivers such as Neon's neon() function do not have. Migrate over a Pool on the same database (from @neondatabase/serverless or pg), or run mnemocyte migrate, which opens its own connection on DATABASE_URL_UNPOOLED (Neon) or DATABASE_URL.",
-			code: "CONFIG",
-			reason: "INVALID_OPTION",
-		});
-	}
+	const transaction = requireTransaction(db);
 	const tables = input.tables ?? DEFAULT_TABLES;
 	if (input.dryRun === true) {
 		throwIfAborted(input.signal);

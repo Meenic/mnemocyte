@@ -490,7 +490,8 @@ Exports:
 - The `mnemocyte` bin: `init`, `migrate`, `check`, `sql`,
   `generate --adapter drizzle` and `text-search <name>`, with `--config`,
   `--dimensions`, `--env-file`, `--text-search-config`, `--schema`,
-  `--yes`, `--dry-run`, `--json`, `--embedder`, `--adapter` and `--out`.
+  `--yes`, `--dry-run`, `--json`, `--sql`, `--embedder`, `--adapter` and
+  `--out`.
   The schema file `generate` writes is public too. Its
   commands, flags and exit codes (0, 1, 2) are public; its modules are not
   exported. See [features/cli.md](./features/cli.md).

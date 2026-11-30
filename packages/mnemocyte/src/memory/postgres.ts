@@ -1,7 +1,10 @@
 import { assertSqlExecutor } from "../db/atomic.js";
 import { postgresConstraintName, postgresErrorCode } from "../db/errors.js";
 import { inspectPostgresInstallation } from "../db/migrations/inspect.js";
-import { runPostgresMigrations } from "../db/migrations/runner.js";
+import {
+	planPostgresMigrationSql,
+	runPostgresMigrations,
+} from "../db/migrations/runner.js";
 import { setPostgresTextSearchConfig } from "../db/migrations/text-search.js";
 import { assertPgvectorVersion } from "../db/pgvector.js";
 import {
@@ -715,6 +718,9 @@ export function createPostgresStore(
 		...(directConnection === undefined ? {} : { directConnection }),
 		migrate(input) {
 			return runPostgresMigrations(client, { ...input, tables });
+		},
+		migrationSql(input) {
+			return planPostgresMigrationSql(client, { ...input, tables });
 		},
 		async setTextSearchConfig(input) {
 			const result = await setPostgresTextSearchConfig(client, {

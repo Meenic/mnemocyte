@@ -1,4 +1,8 @@
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import type { MigrationSql } from "../db/migrations/runner.js";
 import { isMnemocyteError, MnemocyteError } from "../errors.js";
+import { assertMigrateDimensions } from "../memory/validation.js";
 import { migrate } from "../migrate.js";
 import type { MigrateResult } from "../types.js";
 import type { CliArgs } from "./args.js";
@@ -23,7 +27,7 @@ interface RunOptions {
 	readonly dryRun: boolean;
 }
 
-function runMigrate(
+async function runMigrate(
 	target: CliTarget,
 	args: CliArgs,
 	options: RunOptions,
@@ -40,21 +44,33 @@ function runMigrate(
 			return migrate({ memory: target.memory, ...shared });
 		case "database-url":
 			return migrate({ store: target.storeConfig, ...shared });
-		case "direct": {
-			// The memory file's embedder decides, as migrate({ memory }) does.
-			const dimensions = target.embedder.dimensions;
-			if (args.dimensions !== undefined && args.dimensions !== dimensions) {
-				return Promise.reject(
-					new MnemocyteError({
-						message: `--dimensions is ${args.dimensions}, but the embedder in ${target.label} has dimensions ${dimensions}. Drop --dimensions, or fix the embedder.`,
-						code: "CONFIG",
-						reason: "INVALID_OPTION",
-					}),
-				);
-			}
-			return migrate({ store: target.storeConfig, ...shared, dimensions });
-		}
+		case "direct":
+			return migrate({
+				store: target.storeConfig,
+				...shared,
+				dimensions: embedderDimensions(target, args),
+			});
 	}
+}
+
+/**
+ * The memory file's embedder decides, as `migrate({ memory })` does; a
+ * different `--dimensions` is `"CONFIG"`.
+ */
+function embedderDimensions(
+	target: Exclude<CliTarget, { kind: "database-url" }>,
+	args: CliArgs,
+): number {
+	const { dimensions } = target.embedder;
+	if (args.dimensions !== undefined && args.dimensions !== dimensions) {
+		throw new MnemocyteError({
+			message: `--dimensions is ${args.dimensions}, but the embedder in ${target.label} has dimensions ${dimensions}. Drop --dimensions, or fix the embedder.`,
+			code: "CONFIG",
+			reason: "INVALID_OPTION",
+		});
+	}
+	assertMigrateDimensions(dimensions, "embedder.dimensions");
+	return dimensions;
 }
 
 function describe(
@@ -99,15 +115,23 @@ function describe(
  * @throws {CliError} With exit code 2 when a fresh `DATABASE_URL` install
  * has no `--dimensions`.
  */
-async function planMigrate(
+function planMigrate(target: CliTarget, args: CliArgs): Promise<MigrateResult> {
+	return withDimensionsHint(target, args, () =>
+		runMigrate(target, args, { createExtension: true, dryRun: true }),
+	);
+}
+
+/**
+ * `plan()`, with the runner's `"VALIDATION"` for a fresh `DATABASE_URL`
+ * install without `--dimensions` turned into exit 2 naming the flag.
+ */
+async function withDimensionsHint<T>(
 	target: CliTarget,
 	args: CliArgs,
-): Promise<MigrateResult> {
+	plan: () => Promise<T>,
+): Promise<T> {
 	try {
-		return await runMigrate(target, args, {
-			createExtension: true,
-			dryRun: true,
-		});
+		return await plan();
 	} catch (error) {
 		if (
 			target.kind === "database-url" &&
@@ -123,6 +147,104 @@ async function planMigrate(
 		}
 		throw error;
 	}
+}
+
+/** Why a store cannot print migration SQL, or null when it can. */
+function noMigrationSql(target: CliTarget): string | null {
+	const { store } = target;
+	if (store.custom !== undefined) {
+		return `--sql prints Postgres SQL; ${target.label} uses the custom store "${store.custom.name}", which manages its own schema.`;
+	}
+	if (store.backend === "in-memory") {
+		return `--sql prints Postgres SQL; ${target.label} uses the in-memory backend, which has no schema.`;
+	}
+	if (store.backend !== "postgres") {
+		return `--sql prints Postgres SQL; ${target.label} uses ${store.backend}. Run mnemocyte migrate to create or upgrade its tables.`;
+	}
+	if (store.migrationSql === undefined) {
+		return `The store in ${target.label} comes from an older copy of mnemocyte, which cannot print migration SQL. Update mnemocyte in the app.`;
+	}
+	return null;
+}
+
+/** The comment above the statements: where they start and what they do. */
+function sqlHeader(plan: MigrationSql, schema: string | undefined): string {
+	const last = plan.installed.at(-1);
+	const where = schema === undefined ? "" : ` in the ${schema} schema`;
+	const state =
+		plan.from === "fresh" || last === undefined
+			? `without Mnemocyte tables${where}`
+			: plan.from === "tracked"
+				? `with Mnemocyte migrations up to ${last} applied${where}`
+				: `with Mnemocyte tables up to ${last}${where}, not yet recorded in mnemocyte_migrations`;
+	const lines = [
+		"-- From mnemocyte migrate --dry-run --sql.",
+		`-- For a database ${state}.`,
+	];
+	if (plan.adopted.length > 0) {
+		lines.push(`-- Records as already applied: ${plan.adopted.join(", ")}`);
+	}
+	if (plan.applied.length > 0) {
+		lines.push(`-- Applies: ${plan.applied.join(", ")}`);
+	}
+	lines.push(
+		plan.from === "fresh"
+			? "-- Apply it in one transaction, to a database without Mnemocyte tables."
+			: "-- Apply it in one transaction, to databases in that state only.",
+	);
+	return `${lines.join("\n")}\n`;
+}
+
+/**
+ * `migrate --dry-run --sql`: the SQL a real run would send to this
+ * database, for teams that apply migrations with their own tool. Standard
+ * output holds only SQL, so the `Using …` line goes to standard error.
+ */
+async function printMigrationSql(
+	target: CliTarget,
+	args: CliArgs,
+	io: CliIo,
+): Promise<number> {
+	io.error(`Using ${target.label}\n`);
+	const { store } = target;
+	const reason = noMigrationSql(target);
+	if (reason !== null || store.migrationSql === undefined) {
+		throw new CliError(reason ?? "--sql is not available.", EXIT_USAGE);
+	}
+	const migrationSql = store.migrationSql.bind(store);
+	if (target.kind === "direct") {
+		io.error(describeDirectConnection(target));
+		await assertSameInstallation(target);
+	}
+	const dimensions =
+		target.kind === "database-url"
+			? args.dimensions
+			: embedderDimensions(target, args);
+	const plan = await withDimensionsHint(target, args, () =>
+		migrationSql({
+			createExtension: true,
+			...(dimensions === undefined ? {} : { dimensions }),
+			...(args.textSearchConfig === undefined
+				? {}
+				: { textSearchConfig: args.textSearchConfig }),
+		}),
+	);
+	if (plan.statements.length === 0) {
+		if (args.out === undefined) {
+			io.write("-- The schema is up to date: nothing to apply.\n");
+		} else {
+			io.error(`The schema is up to date; ${args.out} was not written.\n`);
+		}
+		return 0;
+	}
+	const sql = `${sqlHeader(plan, target.store.schemaName)}\n${plan.statements.join("\n\n")}\n`;
+	if (args.out === undefined) {
+		io.write(sql);
+	} else {
+		await writeFile(resolve(io.cwd, args.out), sql);
+		io.error(`Wrote ${args.out}\n`);
+	}
+	return 0;
 }
 
 /** `migrate --dry-run --json`: the plan as one {@link MigratePlanJson} line. */
@@ -178,6 +300,9 @@ export async function migrateTarget(
 	args: CliArgs,
 	io: CliIo,
 ): Promise<number> {
+	if (args.sql === true) {
+		return printMigrationSql(target, args, io);
+	}
 	if (args.json) {
 		if (target.kind === "direct") {
 			await assertSameInstallation(target);

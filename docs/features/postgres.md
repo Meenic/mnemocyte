@@ -242,6 +242,9 @@ Install paths:
 
 - Any database: `npx mnemocyte migrate` ([cli.md](./cli.md)), which calls
   `migrate({ memory })`, or `migrate({ store, dimensions })` from code.
+- Any database, through another migration tool: `mnemocyte migrate
+  --dry-run --sql` prints what `migrate` would send to it, tracking rows
+  included ([the runner](#the-migrate-runner), "Printed SQL").
 - New database, 1536 dimensions: apply `fresh-install.sql`.
 - New database, other dimensions: render the template (`mnemocyte sql
   --dimensions N`) and apply the result.
@@ -397,16 +400,43 @@ loaded backend of `store: client`.
   `n` may not exceed the bundled count (a newer Mnemocyte migrated the
   database); both throw `"MIGRATION"`. There are no checksums: the SQL ships
   inside the package and users do not edit it.
+- **Planned steps.** `planSteps` turns the inspection into every step a
+  run takes, one transaction each, as a list of actions: create the
+  schema, create pgvector, create the tracking table, put the schema on
+  `search_path`, run a migration's SQL, record migrations as applied or
+  adopted. A real step runs the first step's actions and inspects again;
+  `summarize` turns actions into the `MigrateResult`.
 - **Dry run.** `dryRun` opens one transaction whose first statement is
   `SET TRANSACTION READ ONLY`, so any write would fail instead of landing,
   then takes the advisory lock (allowed in a read-only transaction), so it
-  waits for a running step and reports what is left after it. It turns the
-  inspection into the whole result: the remaining tracked migrations, or
+  waits for a running step and reports what is left after it. It
+  summarizes every planned step: the remaining tracked migrations, or
   the adopted and pending ones, or every migration for a fresh install,
   with `extensionCreated` true when pgvector is missing and
   `createExtension` is set. It creates no tracking table. It cannot see a
   statement that would fail on data, and it does not check whether the role
   may create the extension.
+- **Printed SQL.** `planPostgresMigrationSql`, behind
+  `MemoryStore.migrationSql` and `mnemocyte migrate --dry-run --sql`
+  (decision 109), inspects as a dry run does and renders every planned
+  step as SQL for another tool to run in one transaction: the advisory
+  lock first, then `CREATE EXTENSION IF NOT EXISTS vector` and
+  `CREATE SCHEMA IF NOT EXISTS`, then, with a schema name, the runner's
+  `set_config('search_path', …, true)` once and a `DO` block that raises
+  when `current_schema()` is not the schema (outside a transaction the
+  setting ends with its own statement), then the tracking table
+  (`IF NOT EXISTS`), the migrations' statements and one multi-row
+  `INSERT` per recorded group, with values written as literals. No
+  `BEGIN` or `COMMIT`: the other tool's transaction holds them. A fresh
+  install plans with `portable`, so it creates pgvector, the schema and
+  the tracking table even when this database has them, and works on any
+  empty database. A role without superuser may run
+  `CREATE EXTENSION IF NOT EXISTS vector` when pgvector is installed (an
+  integration test runs the fresh-install SQL as such a role). Tests:
+  `test/contract/migration-sql.test.ts` applies the SQL on PGlite for a
+  fresh install, a schema name, untracked and tracked databases and
+  compares the catalog with `migrate()`'s, and checks the guard; the
+  integration test applies it on Postgres.
 - **Inspection without changes.** `inspectPostgresInstallation`
   (`src/db/migrations/inspect.ts`), behind `MemoryStore.inspectInstallation`
   and the CLI's `check`, reads the same catalog facts with the runner's

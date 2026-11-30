@@ -56,6 +56,35 @@ describe("CLI commands (custom store)", () => {
 		);
 	});
 
+	test("migrate --dry-run --sql exits 2 for a custom or in-memory store", async () => {
+		const memory = createMemory({ embedder });
+		const inMemory: MemoryTarget = {
+			kind: "memory",
+			label: "memory.ts",
+			memory,
+			store: readMemoryClientInternals(memory).store,
+			embedder,
+			async close() {},
+		};
+		for (const [checked, text] of [
+			[target(true), 'custom store "in-memory-v1"'],
+			[inMemory, "in-memory backend"],
+		] as const) {
+			const io = createTestIo(".");
+			const failure = await migrateTarget(
+				checked,
+				args({ dryRun: true, sql: true }),
+				io,
+			).catch((error: unknown) => error);
+			expect(failure).toBeInstanceOf(CliError);
+			expect(failure).toMatchObject({
+				exitCode: 2,
+				message: expect.stringContaining(text),
+			});
+			expect(io.stdout()).toBe("");
+		}
+	});
+
 	test("migrate runs a store's own migrate", async () => {
 		const io = createTestIo(".", false);
 		expect(await migrateTarget(target(true), args({}), io)).toBe(0);

@@ -49,6 +49,21 @@ export function createLazyStore(input: LazyStoreInput): MemoryStore {
 			? {}
 			: { directConnection: input.directConnection }),
 		migrate: async (value) => (await load()).migrate(value),
+		...(input.backend === "postgres"
+			? {
+					migrationSql: async (value) => {
+						const store = await load();
+						if (store.migrationSql === undefined) {
+							throw new MnemocyteError({
+								message: `The ${input.backend} backend cannot print migration SQL.`,
+								code: "CONFIG",
+								reason: "INVALID_OPTION",
+							});
+						}
+						return store.migrationSql(value);
+					},
+				}
+			: {}),
 		setTextSearchConfig: async (value) =>
 			(await load()).setTextSearchConfig(value),
 		inspectInstallation: async (value) =>

@@ -232,6 +232,31 @@ describe("CLI over its own connection (PGlite)", () => {
 		);
 	});
 
+	test("--dry-run --sql plans over the direct connection, after comparing both", async () => {
+		const io = createTestIo(".");
+		expect(
+			await migrateTarget(direct(app), args({ dryRun: true, sql: true }), io),
+		).toBe(0);
+		expect(io.stderr()).toBe(
+			"Using memory.ts\nConnecting with Neon's Pool on DATABASE_URL_UNPOOLED: The store in memory.ts uses Neon's HTTP driver, which cannot run migrations: they need a transaction on one connection.\n",
+		);
+		expect(io.stdout()).toContain("vector(8)");
+		expect((await appStore().inspectInstallation())?.migrations.state).toBe(
+			"none",
+		);
+
+		await migrateTarget(direct(other), args(), createTestIo("."));
+		const elsewhere = createTestIo(".");
+		await expect(
+			migrateTarget(
+				direct(other),
+				args({ dryRun: true, sql: true }),
+				elsewhere,
+			),
+		).rejects.toMatchObject({ exitCode: 2 });
+		expect(elsewhere.stdout()).toBe("");
+	});
+
 	test("--dry-run --json carries the variable as connection", async () => {
 		const io = createTestIo(".");
 		expect(

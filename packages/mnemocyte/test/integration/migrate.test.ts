@@ -6,6 +6,8 @@ import { createMemory, type Embedder, migrate } from "mnemocyte";
 import { postgresStore } from "mnemocyte/postgres";
 import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, test } from "vitest";
+import { planPostgresMigrationSql } from "../../src/db/migrations/runner.js";
+import { toSqlExecutor } from "../../src/sql/clients.js";
 import { expectMnemocyteError, testScope } from "../helpers.js";
 
 const envPath = resolve(".env");
@@ -435,5 +437,66 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 		});
 		expect(await catalogSnapshot()).toEqual(before);
 		await expect(migrate({ store })).resolves.toEqual(predicted);
+	});
+
+	test("the printed SQL upgrades a 0.5 schema as migrate does, in one transaction", async () => {
+		await applyFiles(
+			"0000_initial.sql",
+			"0001_add_mnemocyte_meta.sql",
+			"0002_add_embedding_model.sql",
+		);
+		const before = await catalogSnapshot();
+		const planned = await planPostgresMigrationSql(toSqlExecutor(sql), {
+			createExtension: true,
+		});
+		expect(await catalogSnapshot()).toEqual(before);
+		expect(planned).toMatchObject({
+			from: "untracked",
+			adopted: ALL_MIGRATIONS.slice(0, 3),
+			applied: ["0003_schema_v2", "0004_audit_memory_id"],
+		});
+
+		await sql.begin((tx) => tx.unsafe(planned.statements.join("\n\n")));
+		expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4]);
+		await expect(migrate({ store, dryRun: true })).resolves.toEqual({
+			applied: [],
+			adopted: [],
+			extensionCreated: false,
+			schemaCreated: false,
+		});
+	});
+
+	test("a fresh install's printed SQL needs no privilege for an installed pgvector", async () => {
+		const planned = await planPostgresMigrationSql(toSqlExecutor(sql), {
+			createExtension: true,
+			dimensions: 768,
+		});
+		expect(planned.statements).toContain(
+			"CREATE EXTENSION IF NOT EXISTS vector;",
+		);
+		const role = "mnemocyte_sql_plan_test";
+		const password = randomUUID();
+		await sql.unsafe(`DROP OWNED BY ${role}`).catch(() => undefined);
+		await sql.unsafe(`DROP ROLE IF EXISTS ${role}`);
+		await sql.unsafe(
+			`CREATE ROLE ${role} LOGIN NOSUPERUSER PASSWORD '${password}'`,
+		);
+		await sql.unsafe(`GRANT USAGE, CREATE ON SCHEMA public TO ${role}`);
+		const url = new URL(databaseUrl ?? "");
+		url.username = role;
+		url.password = password;
+		const restricted = postgres(url.toString(), { max: 1, onnotice: () => {} });
+		try {
+			await restricted.begin((tx) =>
+				tx.unsafe(planned.statements.join("\n\n")),
+			);
+			expect(await embeddingType()).toBe("vector(768)");
+			expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4]);
+		} finally {
+			await restricted.end();
+			await dropMnemocyteTables();
+			await sql.unsafe(`DROP OWNED BY ${role}`);
+			await sql.unsafe(`DROP ROLE ${role}`);
+		}
 	});
 });

@@ -1,4 +1,5 @@
 import type { InstallationReport } from "../db/migrations/inspect.js";
+import type { MigrationSql } from "../db/migrations/runner.js";
 import { MnemocyteError } from "../errors.js";
 import type { DirectConnection } from "../sql/detect.js";
 import type {
@@ -179,6 +180,12 @@ export interface MemoryStore
 	 * applied.
 	 */
 	migrate(input: StoreMigrateInput): Promise<MigrateResult>;
+	/**
+	 * Postgres only: the SQL `migrate()` would send to this database, read
+	 * from a read-only transaction, for `mnemocyte migrate --dry-run --sql`.
+	 * A store from an older copy of the package has none.
+	 */
+	migrationSql?(input: StoreMigrateInput): Promise<MigrationSql>;
 	/**
 	 * Changes the text search configuration of keyword search, through
 	 * `setTextSearchConfig()`. On Postgres this rewrites the memories table.

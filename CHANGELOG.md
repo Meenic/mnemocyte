@@ -12,6 +12,18 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Added
+
+- **`mnemocyte migrate --dry-run --sql` prints the SQL a run would apply.**
+  It reads your database and prints the statements `migrate` would send
+  to it, including the `mnemocyte_migrations` rows, so you can paste them
+  into a migration of your own tool (Prisma Migrate, the Supabase CLI,
+  Flyway, dbmate, Atlas, Knex, node-pg-migrate). Afterwards `migrate` and
+  `check` see the work as done. Apply the file in one transaction; with a
+  schema name it refuses to run outside one. `--out <file>` writes a file
+  instead of standard output. It is Postgres only
+  ([the guide](docs/guide/postgres.md#apply-the-sql-with-your-own-migration-tool)).
+
 ### Changed
 
 - **A missing `installation` row is written for you.** When

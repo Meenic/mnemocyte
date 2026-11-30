@@ -176,6 +176,49 @@ your memory file's embedder. The rendered file is a complete schema, so do
 not also apply the numbered migrations. If you switch to `migrate` later,
 it adopts a schema installed this way.
 
+### Apply the SQL with your own migration tool
+
+When another tool runs your migrations (Prisma Migrate, the Supabase CLI,
+Flyway, dbmate, Atlas, Knex, node-pg-migrate), have Mnemocyte print what
+it would apply to your database, and put that in a new migration of your
+tool:
+
+```bash
+pnpm exec mnemocyte migrate --dry-run --sql --out mnemocyte.sql
+```
+
+It reads the database your memory file uses (or `DATABASE_URL`) and
+changes nothing. The file holds:
+
+- on a database without Mnemocyte tables, the whole schema, with
+  `CREATE EXTENSION IF NOT EXISTS vector` and, for a
+  [schema name](#keep-the-tables-in-their-own-schema),
+  `CREATE SCHEMA IF NOT EXISTS` first, so it also works on another empty
+  database, such as the shadow database Prisma Migrate replays into;
+- on an existing installation, the migrations that are not applied yet;
+- the `mnemocyte_migrations` table and its rows, so `mnemocyte migrate`
+  and `check` see the work as done.
+
+The comment at the top says which state the file starts from. Apply it
+only to databases in that state: print it after each Mnemocyte upgrade,
+against a database your tool has brought up to date, such as your
+development database. When nothing is pending, it prints a comment, and
+`--out` writes no file.
+
+Apply it in one transaction. dbmate, Atlas, Knex and node-pg-migrate run
+migrations in a transaction by default; for other tools, check their
+docs. Do
+not add `BEGIN` or `COMMIT`: inside your tool's transaction they would
+commit early. With a schema name, the file puts the schema first on
+`search_path` until the transaction ends, and it stops with an error
+before creating any table when it runs outside one.
+
+The file starts with `pg_advisory_xact_lock`, the lock `migrate` takes, so
+it waits for a `migrate` that is running at the same time.
+`CREATE EXTENSION IF NOT EXISTS vector` needs no privilege when pgvector is
+already enabled; otherwise it needs an admin role
+([enabling pgvector](#enabling-pgvector)). The command is Postgres only.
+
 ## Keep the tables in their own schema
 
 By default the tables go wherever your connection's `search_path` points,
@@ -584,6 +627,8 @@ installation that was set up with `psql` first. `pnpm exec mnemocyte check`
 exits 1 while migrations are pending. The code changes between releases
 are in [upgrading.md](./upgrading.md).
 
+With another migration tool, print what to apply with `mnemocyte migrate
+--dry-run --sql` ([your own migration tool](#apply-the-sql-with-your-own-migration-tool)).
 With `psql`, apply the numbered migrations yourself. Never apply
 `fresh-install.sql` over an existing Mnemocyte schema. With drizzle-kit,
 see [after a Mnemocyte upgrade](#manage-the-tables-with-drizzle-kit).

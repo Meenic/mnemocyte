@@ -92,6 +92,19 @@ describe("parseCliArgs", () => {
 		});
 	});
 
+	test("--sql goes with migrate --dry-run, and --out with it", () => {
+		expect(parseCliArgs(["migrate", "--dry-run", "--sql"])).toEqual({
+			command: "migrate",
+			yes: false,
+			dryRun: true,
+			json: false,
+			sql: true,
+		});
+		expect(
+			parseCliArgs(["migrate", "--dry-run", "--sql", "--out", "m.sql"]).out,
+		).toBe("m.sql");
+	});
+
 	test("text-search takes a name; --text-search-config goes with migrate, check and sql", () => {
 		expect(parseCliArgs(["text-search", "simple"])).toEqual({
 			command: "text-search",
@@ -255,9 +268,21 @@ describe("parseCliArgs", () => {
 		[["init", "--env-file", ".env.x"], "--env-file does not apply to init."],
 		[["init", "--dimensions", "8"], "--dimensions does not apply to init."],
 		[["init", "extra"], 'Unexpected argument "extra"'],
+		[["migrate", "--out", "x.sql"], "--out on migrate needs --dry-run --sql."],
 		[
-			["migrate", "--out", "x.sql"],
-			"--out applies to sql and generate, not to migrate.",
+			["migrate", "--dry-run", "--out", "x.sql"],
+			"--out on migrate needs --dry-run --sql.",
+		],
+		[["migrate", "--sql"], "--sql on migrate needs --dry-run."],
+		[
+			["migrate", "--dry-run", "--sql", "--json"],
+			"--sql and --json cannot be used together.",
+		],
+		[["check", "--sql"], "--sql applies to migrate, not to check."],
+		[["sql", "--sql"], "--sql applies to migrate, not to sql."],
+		[
+			["init", "--out", "x.sql"],
+			"--out applies to sql, migrate and generate, not to init.",
 		],
 		[["migrate", "--config="], "--config needs a path."],
 		[["migrate", "--config"], "--config"],

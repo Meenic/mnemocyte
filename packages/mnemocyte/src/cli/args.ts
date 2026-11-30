@@ -49,8 +49,13 @@ export interface CliArgs {
 	 */
 	readonly json: boolean;
 	/**
-	 * `--out`: where `sql` writes instead of standard output, or the file
-	 * `generate` writes.
+	 * `--sql`, with `migrate --dry-run`: print the SQL a run would send to
+	 * this database instead of the migration names.
+	 */
+	readonly sql?: boolean;
+	/**
+	 * `--out`: where `sql` and `migrate --dry-run --sql` write instead of
+	 * standard output, or the file `generate` writes.
 	 */
 	readonly out?: string;
 	/** `--embedder`: the embedder `init` writes; `openai` when left out. */
@@ -102,9 +107,11 @@ Options
                          client, when init does not find it
       --json             check, migrate --dry-run, text-search --dry-run:
                          print the result as JSON
-      --out <file>       sql: write to a file instead of standard output;
-                         generate: the file to write (default:
-                         mnemocyte-schema.ts)
+      --sql              migrate --dry-run: print the SQL a run would send
+                         to this database, for another migration tool
+      --out <file>       sql, migrate --dry-run --sql: write to a file
+                         instead of standard output; generate: the file to
+                         write (default: mnemocyte-schema.ts)
       --adapter <name>   generate: drizzle, a Drizzle schema for drizzle-kit
   -h, --help             Show this help
   -v, --version          Show the version
@@ -127,7 +134,8 @@ const COMMAND_FLAGS = {
 	yes: ["migrate", "text-search"],
 	"dry-run": ["migrate", "init", "generate", "text-search"],
 	json: ["check", "migrate", "text-search"],
-	out: ["sql", "generate"],
+	sql: ["migrate"],
+	out: ["sql", "migrate", "generate"],
 	embedder: ["init"],
 	db: ["init"],
 	adapter: ["generate"],
@@ -229,6 +237,7 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
 		"yes",
 		"dry-run",
 		"json",
+		"sql",
 		"out",
 		"embedder",
 		"db",
@@ -254,6 +263,17 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
 		values["dry-run"] !== true
 	) {
 		throw usageError(`--json on ${command} needs --dry-run.`);
+	}
+	if (command === "migrate") {
+		if (values.sql === true && values["dry-run"] !== true) {
+			throw usageError("--sql on migrate needs --dry-run.");
+		}
+		if (values.sql === true && values.json === true) {
+			throw usageError("--sql and --json cannot be used together.");
+		}
+		if (values.out !== undefined && values.sql !== true) {
+			throw usageError("--out on migrate needs --dry-run --sql.");
+		}
 	}
 	if (command === "init") {
 		for (const flag of NOT_FOR_INIT) {
@@ -303,6 +323,7 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
 		yes: values.yes === true,
 		dryRun: values["dry-run"] === true,
 		json: values.json === true,
+		...(values.sql === true ? { sql: true } : {}),
 		...(values.config === undefined ? {} : { config: values.config }),
 		...(values["env-file"] === undefined
 			? {}
@@ -343,6 +364,7 @@ function parse(argv: readonly string[]) {
 			yes: { type: "boolean", short: "y" },
 			"dry-run": { type: "boolean" },
 			json: { type: "boolean" },
+			sql: { type: "boolean" },
 			out: { type: "string" },
 			embedder: { type: "string" },
 			db: { type: "string" },

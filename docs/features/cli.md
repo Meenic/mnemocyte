@@ -403,8 +403,25 @@ other lines. Creating a schema needs no question: naming it is the
 request, and it stays inside the database's own privileges.
 
 With the `DATABASE_URL` target and no `--dimensions`, the runner's
-`"VALIDATION"` for a fresh install becomes exit 2 naming `--dimensions`.
-An in-memory client prints a note and returns 0.
+`"VALIDATION"` for a fresh install becomes exit 2 naming `--dimensions`
+(`withDimensionsHint`). An in-memory client prints a note and returns 0.
+
+`--dry-run --sql` (ARCHITECTURE decision 109) calls the internal
+`MemoryStore.migrationSql`, which only the Postgres store and a lazy
+Postgres store have, with `createExtension: true` and the dimensions
+`migrate` would use (`embedderDimensions` for a memory or direct target,
+`--dimensions` for `DATABASE_URL`). It returns `planPostgresMigrationSql`'s
+`MigrationSql` (see [postgres.md](./postgres.md#the-migrate-runner)).
+`printMigrationSql` writes a comment header from `from`, `installed`,
+`adopted` and `applied`, then the statements separated by blank lines.
+Standard output holds only SQL: the `Using …` line and a direct target's
+connection line go to standard error, and a direct target still runs
+`assertSameInstallation` first. Nothing to apply prints one comment line,
+or with `--out` writes no file and says so on standard error. A custom
+store, the in-memory backend, libSQL and a Postgres store from an older
+copy of the package (no `migrationSql`) are exit 2 (`noMigrationSql`).
+`parseCliArgs` requires `--dry-run` with `--sql`, rejects `--sql` with
+`--json`, and allows `--out` on `migrate` only with `--sql`.
 
 The prompt uses `node:readline` with a `SIGINT` listener that closes it:
 without one, Ctrl+C only pauses the input, and the app's pool would keep
@@ -584,6 +601,8 @@ without changing what the bare command means.
   pgvector on stdout, which would break the JSON. `printPlanJson` reports
   the same dry run as the text (`planMigrate`), as `migrate()`'s
   `MigrateResult` plus `upToDate`; the in-memory backend gets an empty plan.
+  `--sql` does not go with `--json` (exit 2): its output is SQL, not a
+  JSON line.
 - **Errors.** When a command started with `--json` throws, `main` writes
   `errorJson(command, error)` to stdout and the usual text to stderr.
   `error.code` and `error.reason` come from the first `MnemocyteError` in

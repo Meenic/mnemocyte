@@ -2640,3 +2640,45 @@ Dated 2026-10-26 unless noted.
       keeps the previous file is the first migration PR's choice.
     - **A Schema group makes `release:prepare` propose a minor,** as
       `Added` does, so a migration never ships in a patch.
+109. **`migrate --dry-run --sql` prints what a run would send** (2026-11-30,
+    landed with `feat/migrate-sql-plans`): teams on another migration tool
+    (Prisma Migrate, the Supabase CLI, Flyway, dbmate, Atlas, Knex,
+    node-pg-migrate) had the fresh schema from `mnemocyte sql` and the
+    numbered files, but no upgrade for their own database. pg-boss's
+    `migrate --dry-run` reads the database's version and prints the SQL
+    "exactly what `migrate` would run", version table and version update
+    included, wrapped in `BEGIN`, an advisory lock and `COMMIT`, with
+    schema-qualified names; graphile-migrate's `compile` prints a file with
+    its placeholders filled. The maintainer took these recommendations:
+    - **The tracking table and its rows are in the output.** Without them,
+      a tracked database would still list the old versions after the
+      pasted file ran: `check` would report pending migrations and
+      `migrate` would run them again and fail.
+    - **An untracked schema prints its adoption** (the tracking table and
+      the `INSERT`s), then the pending migrations, as `migrate` would.
+    - **A fresh install prints the tracked install, not `mnemocyte sql`,**
+      and always includes `CREATE EXTENSION IF NOT EXISTS vector`,
+      `CREATE SCHEMA IF NOT EXISTS` and the tracking table, so the file
+      also runs on another empty database (Prisma's shadow database, a new
+      developer's). With pgvector installed, the extension statement needs
+      no privilege, which an integration test shows.
+    - **`--schema` is the runner's transaction-local `search_path`,**
+      followed by a `DO` block that raises when the schema is not first,
+      so the file stops before creating a table when it runs outside one
+      transaction. Qualified names would mean rewriting the bundled SQL
+      (index names, `DO` blocks, 0003), and `sql`'s session-wide
+      `SET search_path` would carry over into the tool's own statements.
+    - **`--sql` does not go with `--json`** (exit 2); a list of statements
+      in the JSON can come when someone asks for it.
+    - **Postgres only:** libSQL has no numbered migrations and no
+      adoption yet, and `sql` is Postgres only too.
+    - **No `BEGIN` or `COMMIT`,** unlike pg-boss: dbmate, Atlas, Knex and
+      node-pg-migrate run migrations in a transaction by default, and a
+      `COMMIT` inside it would end the tool's transaction early. The
+      advisory lock is the first statement, so the file and a `migrate`
+      take turns.
+    - **One plan for both paths:** `planSteps` lists each step's actions;
+      a real run executes the first step, and the printer renders them all,
+      so the printed SQL cannot drift from what `migrate` runs. `--out`
+      writes the file, since Windows PowerShell 5.1's `>` writes UTF-16
+      and a memory file's `console.log` would land in standard output.

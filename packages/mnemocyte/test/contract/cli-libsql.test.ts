@@ -95,6 +95,17 @@ describe("CLI commands (libSQL)", () => {
 		expect(again.stdout()).toBe("Using memory.ts\nThe schema is up to date.\n");
 	});
 
+	test("migrate --dry-run --sql is Postgres only", async () => {
+		const io = createTestIo(".");
+		await expect(
+			migrateTarget(target(), args({ dryRun: true, sql: true }), io),
+		).rejects.toMatchObject({
+			exitCode: 2,
+			message: expect.stringContaining("--sql prints Postgres SQL"),
+		});
+		expect(io.stdout()).toBe("");
+	});
+
 	test("check reports the libSQL installation and compares it", async () => {
 		const missing = await check(target());
 		expect(missing.code).toBe(1);

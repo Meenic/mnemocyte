@@ -1,5 +1,6 @@
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
 import { createMemory, type Embedder } from "mnemocyte";
 import { postgresStore } from "mnemocyte/postgres";
@@ -427,6 +428,90 @@ describe("CLI commands (PGlite)", () => {
 			`Using memory.ts\nWould enable pgvector (CREATE EXTENSION vector), after asking.\nWould apply: ${ALL_MIGRATIONS}\n`,
 		);
 		expect(await hasPgvector()).toBe(false);
+	});
+
+	test("--dry-run --sql prints only SQL on stdout, which installs the schema", async () => {
+		const io = createTestIo(".", true);
+		expect(
+			await migrateTarget(target(), args({ dryRun: true, sql: true }), io),
+		).toBe(0);
+		expect(io.questions).toEqual([]);
+		expect(io.stderr()).toBe("Using memory.ts\n");
+		expect(io.stdout()).toMatch(
+			/^-- From mnemocyte migrate --dry-run --sql\.\n-- For a database without Mnemocyte tables\.\n-- Applies: 0000_initial, .*\n-- Apply it in one transaction, to a database without Mnemocyte tables\.\n\nSELECT pg_advisory_xact_lock\(7885351518266947956\);\n\nCREATE EXTENSION IF NOT EXISTS vector;\n\nCREATE TABLE IF NOT EXISTS mnemocyte_migrations \(/,
+		);
+		expect(await hasPgvector()).toBe(false);
+
+		await db.transaction(async (tx) => {
+			await tx.exec(io.stdout());
+		});
+		const current = createTestIo(".");
+		await migrateTarget(target(), args({ dryRun: true }), current);
+		expect(current.stdout()).toBe(
+			"Using memory.ts\nThe schema is up to date.\n",
+		);
+		const again = createTestIo(".");
+		await migrateTarget(target(), args({ dryRun: true, sql: true }), again);
+		expect(again.stdout()).toBe(
+			"-- The schema is up to date: nothing to apply.\n",
+		);
+	});
+
+	test("--dry-run --sql --out writes the file, and nothing when up to date", async () => {
+		const folder = await mkdtemp(join(tmpdir(), "mnemocyte-sql-"));
+		try {
+			const io = createTestIo(folder);
+			expect(
+				await migrateTarget(
+					target(),
+					args({ dryRun: true, sql: true, out: "mnemocyte.sql" }),
+					io,
+				),
+			).toBe(0);
+			expect(io.stdout()).toBe("");
+			expect(io.stderr()).toBe("Using memory.ts\nWrote mnemocyte.sql\n");
+			const sql = await readFile(join(folder, "mnemocyte.sql"), "utf8");
+			expect(sql).toMatch(/^-- From mnemocyte migrate --dry-run --sql\./);
+
+			await migrateTarget(target(), args({ yes: true }), createTestIo("."));
+			await rm(join(folder, "mnemocyte.sql"));
+			const current = createTestIo(folder);
+			await migrateTarget(
+				target(),
+				args({ dryRun: true, sql: true, out: "mnemocyte.sql" }),
+				current,
+			);
+			expect(current.stderr()).toBe(
+				"Using memory.ts\nThe schema is up to date; mnemocyte.sql was not written.\n",
+			);
+			await expect(readFile(join(folder, "mnemocyte.sql"))).rejects.toThrow();
+		} finally {
+			await rm(folder, { recursive: true, force: true });
+		}
+	});
+
+	test("--dry-run --sql names the starting state and the schema", async () => {
+		await db.exec("CREATE EXTENSION vector;");
+		await migrateTarget(
+			target(8, undefined, "memory"),
+			args({ yes: true }),
+			createTestIo("."),
+		);
+		await db.exec(
+			"DELETE FROM memory.mnemocyte_migrations WHERE version = 4; ALTER TABLE memory.mnemocyte_events DROP COLUMN memory_id;",
+		);
+		const io = createTestIo(".");
+		await migrateTarget(
+			target(8, undefined, "memory"),
+			args({ dryRun: true, sql: true }),
+			io,
+		);
+		expect(io.stdout()).toContain(
+			"-- For a database with Mnemocyte migrations up to 0003_schema_v2 applied in the memory schema.\n-- Applies: 0004_audit_memory_id\n-- Apply it in one transaction, to databases in that state only.\n",
+		);
+		expect(io.stdout()).toContain(
+			"INSERT INTO \"memory\".mnemocyte_migrations (version, name) VALUES\n\t(4, '0004_audit_memory_id');\n",
+		);
 	});
 
 	test("with pgvector already enabled, migrate asks nothing", async () => {

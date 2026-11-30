@@ -863,12 +863,21 @@ release, since the guide is read from `main`.
   prints the `INSERT`, a column without a size is `"INSTALLATION_INVALID"`,
   and `check` notes a missing row (`EMBEDDING_COLUMN_INVALID` when the
   column has no size); see decision 79. No migration.
-- [ ] `feat/migrate-sql-plans`: `migrate --dry-run --sql` prints the SQL a
+- [x] `feat/migrate-sql-plans`: `migrate --dry-run --sql` prints the SQL a
   run would apply to this database, as pg-boss's `plans` does, so teams on
   Prisma Migrate, the Supabase CLI, Flyway, dbmate, Atlas, Knex or
   node-pg-migrate can paste it into their own migration. `--dry-run`
   prints migration names only today, and `mnemocyte sql` prints a fresh
   schema, not an upgrade.
+  Landed (decision 109): `planPostgresMigrationSql` renders the runner's
+  planned steps (`planSteps`, which the real run now executes too),
+  tracking rows included, with the advisory lock first, no
+  `BEGIN`/`COMMIT`, a transaction-local `search_path` and a guard for a
+  schema name, and `IF NOT EXISTS` extension, schema and tracking table
+  on a fresh install. The CLI reaches it through the internal
+  `MemoryStore.migrationSql`; `--out` writes a file, `--json` is exit 2,
+  and libSQL, in-memory and custom stores are exit 2; see
+  [features/postgres.md](./features/postgres.md#the-migrate-runner).
 - [ ] `feat/scope-key-expression-index`: migration 0005 adds a unique
   index on `(namespace, entity_id, coalesce(agent_id, ''),
   coalesce(session_id, ''), key) WHERE key IS NOT NULL`, the shape the
@@ -887,7 +896,10 @@ release, since the guide is read from `main`.
 - [ ] `docs/migration-tools`: a guide section on applying Mnemocyte's
   migrations with the team's own tool (Prisma Migrate with
   `--create-only`, the Supabase CLI, Flyway, dbmate, Knex,
-  node-pg-migrate), built on `feat/migrate-sql-plans`.
+  node-pg-migrate), built on `feat/migrate-sql-plans`. Prisma's and the
+  Supabase CLI's docs do not say whether a migration file runs in a
+  transaction, and Flyway's was not checked; settle each from its docs or
+  a run before the guide says how to apply the file there.
 - [ ] `feat/drop-old-key-index`: a migration drops the old
   `NULLS NOT DISTINCT` key index that `feat/scope-key-expression-index`
   keeps for clients on the previous minor (decision 80), so writes
@@ -1135,6 +1147,10 @@ Not queued. Each one comes back as an item when its condition holds.
   cannot declare the HNSW index or the generated `tsvector` column, so
   much of the schema would still be hand-written SQL in a
   `--create-only` migration; `feat/migrate-sql-plans` covers that today.
+- `migrate --dry-run --sql` for libSQL, once it has a numbered migration
+  after `0000` (decision 109).
+- `statements` in `migrate --dry-run --json`, when someone asks to build
+  migration files from a script (decision 109).
 - More HTTP Postgres drivers, when a user asks for one by name. Each is a
   `query` plus `batch` adapter like `feat/neon-http-driver`.
 - Entities (ARCHITECTURE.md "Memory intelligence"): names extracted with

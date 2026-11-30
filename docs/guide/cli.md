@@ -373,7 +373,7 @@ and Gemini models with one key.
 ## `migrate`
 
 ```bash
-pnpm exec mnemocyte migrate [--config <path>] [--yes] [--dry-run [--json]] [--dimensions <n>] [--text-search-config <name>] [--schema <name>]
+pnpm exec mnemocyte migrate [--config <path>] [--yes] [--dry-run [--json | --sql [--out <file>]]] [--dimensions <n>] [--text-search-config <name>] [--schema <name>]
 ```
 
 Creates the schema in an empty database and applies pending migrations to
@@ -396,6 +396,12 @@ Applied: 0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model, 0003_s
 - **`--dry-run`** prints what would be applied and changes nothing. It
   asks no question. Add `--json` to get the plan as
   [JSON](#json-output).
+- **`--dry-run --sql`** prints the SQL a run would send to this database
+  instead of the migration names, for
+  [your own migration tool](./postgres.md#apply-the-sql-with-your-own-migration-tool).
+  Standard output holds only SQL; the `Using …` line goes to standard
+  error. `--out <file>` writes a file instead. It does not go with
+  `--json`, and it exits 2 on libSQL and on stores without a schema.
 - **`--dimensions <n>`** with a memory file must equal the embedder's.
 - **`--text-search-config <name>`** picks the
   [keyword search language](./postgres.md#keyword-search-language) of a

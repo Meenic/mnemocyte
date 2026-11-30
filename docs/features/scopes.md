@@ -24,7 +24,8 @@ fields, checks each field is a non-empty string and returns a detached `StoreSco
 omitted agent or session. Records carry that `scope` (`MemoryRecordScope`).
 
 Two matching rules, both in `memory/filters.ts` (in-memory) and
-`db/queries/memories.ts` (Postgres):
+`db/scope.ts` (Postgres and libSQL, which differ only in column quoting and
+the always-true literal, `TRUE` against `1`):
 
 - **Visibility** (`StoreVisibility`, `visibilityConditions`): reads and writes
   by id match the namespace and entity, and for each optional field the

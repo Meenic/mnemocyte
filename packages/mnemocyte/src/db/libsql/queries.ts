@@ -14,8 +14,10 @@ import type {
 import { chunk, INSERT_CHUNK_ROWS } from "../atomic.js";
 import type { NewMemoryRow } from "../queries/memories.js";
 import type { EventRow, MemoryRow } from "../rows.js";
+import { libsqlScope } from "../scope.js";
 import type { LibsqlExecutor, LibsqlStatement } from "./executor.js";
 import {
+	libsqlColumn as column,
 	createLibsqlParams,
 	LIBSQL_EVENT_COLUMNS,
 	LIBSQL_SCOPE_KEY_INDEX,
@@ -36,78 +38,12 @@ const MEMORY_COLUMNS = libsqlMemoryColumns();
 const EVENT_INSERT_COLUMNS =
 	'"id", "namespace", "entity_id", "agent_id", "session_id", "description", "metadata", "timestamp"';
 
-function column(table: string | undefined, name: string): string {
-	return table ? `${table}."${name}"` : `"${name}"`;
-}
-
 function statement(params: LibsqlParams, sql: string): LibsqlStatement {
 	return { sql, args: params.values };
 }
 
-/**
- * Rows visible at a scope, as in the Postgres store: namespace and entity
- * match, and each optional field matches or, unless the read is exact for
- * it, is null (shared). A null field in the scope matches only null rows.
- */
-function visibilityConditions(
-	params: LibsqlParams,
-	visibility: StoreVisibility,
-	table?: string,
-): string {
-	const { scope } = visibility;
-	const clauses = [
-		`${column(table, "namespace")} = ${params.add(scope.namespace)}`,
-		`${column(table, "entity_id")} = ${params.add(scope.entityId)}`,
-	];
-	for (const [name, value, exact] of [
-		["agent_id", scope.agentId, visibility.exactAgent],
-		["session_id", scope.sessionId, visibility.exactSession],
-	] as const) {
-		const qualified = column(table, name);
-		if (value === null) {
-			clauses.push(`${qualified} IS NULL`);
-		} else if (exact) {
-			clauses.push(`${qualified} = ${params.add(value)}`);
-		} else {
-			clauses.push(
-				`(${qualified} = ${params.add(value)} OR ${qualified} IS NULL)`,
-			);
-		}
-	}
-	return clauses.join(" AND ");
-}
-
-/**
- * Rows a bulk operation selects: set fields match exactly, missing ones
- * match anything, a null namespace matches every namespace. `1` when
- * nothing restricts.
- */
-function selectorConditions(
-	params: LibsqlParams,
-	selector: StoreSelector,
-	table?: string,
-): string {
-	const clauses: string[] = [];
-	for (const [name, value] of [
-		["namespace", selector.namespace],
-		["entity_id", selector.entityId],
-		["agent_id", selector.agentId],
-		["session_id", selector.sessionId],
-	] as const) {
-		if (value !== undefined && value !== null) {
-			clauses.push(`${column(table, name)} = ${params.add(value)}`);
-		}
-	}
-	return clauses.length === 0 ? "1" : clauses.join(" AND ");
-}
-
-function exactScopeConditions(params: LibsqlParams, scope: StoreScope): string {
-	return visibilityConditions(params, {
-		scope,
-		exactAgent: true,
-		exactSession: true,
-	});
-}
+const { visibilityConditions, selectorConditions, exactScopeConditions } =
+	libsqlScope;
 
 /** Every tag present: `tags` is a JSON array of strings. */
 function tagConditions(

@@ -6,9 +6,9 @@ import {
 	type RawEventRow,
 	toEventRow,
 } from "../rows.js";
+import { postgresScope } from "../scope.js";
 import { createSqlParams, type SqlParams } from "../sql.js";
 import type { PostgresTables } from "../tables.js";
-import { selectorConditions } from "./memories.js";
 
 /**
  * An event's timestamp as UTC text with microseconds
@@ -55,7 +55,9 @@ export async function listEvents(
 	// An omitted entity, agent or session matches every value, so
 	// `{ namespace, entityId }` lists the whole entity across agents and
 	// sessions, and a null namespace every namespace.
-	const clauses: string[] = [selectorConditions(params, filter.selector)];
+	const clauses: string[] = [
+		postgresScope.selectorConditions(params, filter.selector),
+	];
 	if (filter.before) {
 		clauses.push(`timestamp < ${params.timestamp(filter.before)}`);
 	}
@@ -96,7 +98,7 @@ function eventPruneConditions(
 	params: SqlParams,
 	filter: EventPruneFilter,
 ): string {
-	return `${selectorConditions(params, filter.selector)}
+	return `${postgresScope.selectorConditions(params, filter.selector)}
 			AND timestamp < ${params.timestamp(filter.before)}`;
 }
 

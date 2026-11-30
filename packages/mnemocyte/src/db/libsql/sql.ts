@@ -66,6 +66,11 @@ export function sqlUuidV7(millis: string): string {
 	return `lower(substr(${hex}, 1, 8) || '-' || substr(${hex}, 9, 4) || '-7' || substr(hex(randomblob(2)), 2, 3) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2, 3) || '-' || hex(randomblob(6)))`;
 }
 
+/** A quoted column, qualified by `table` when given. */
+export function libsqlColumn(table: string | undefined, name: string): string {
+	return table ? `${table}."${name}"` : `"${name}"`;
+}
+
 /** Table and index names. libSQL has one schema per database. */
 export const LIBSQL_TABLES = {
 	memories: '"mnemocyte_memories"',

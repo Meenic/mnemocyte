@@ -155,7 +155,8 @@ and an audit cursor with such an id throws `"VALIDATION"`.
 ## Scope
 
 Rows carry `namespace`, `entity_id`, `agent_id` and `session_id`, and
-memories an optional `key`. Every query in `db/queries/` takes a scope:
+memories an optional `key`. Every query in `db/queries/` takes a scope,
+through the predicates in `db/scope.ts` that the libSQL backend shares:
 `visibilityConditions` for reads and writes by id (the scope plus shared
 rows), `selectorConditions` for `deleteScope`, `prune`, `stats` and audit
 listings (set fields match exactly, omitted ones match anything). The rules,

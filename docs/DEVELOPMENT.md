@@ -169,6 +169,7 @@ src/
     in-memory.ts        in-memory MemoryStore
     postgres.ts         Postgres MemoryStore (runs on a SqlExecutor)
     libsql.ts           libSQL MemoryStore (runs on the user's @libsql/client)
+    sql-store.ts        shared by the Postgres and libSQL stores: driverDetail, the consolidation conflict errors
     duplicates.ts       exact duplicate search over loaded memories (in-memory and libSQL)
     store-input.ts      resolveStore: a store config, or a libSQL or Postgres client detected by shape → lazy store
     store-config.ts     the opaque store config envelopes: postgresStore() / libsqlStore(), and defineMemoryStore()
@@ -195,13 +196,14 @@ src/
     sql.ts              bind-parameter collector for building statements
     atomic.ts           runAtomically (batch or transaction), insert chunking
     errors.ts           constraint name from either driver error shape
+    scope.ts            the scope predicates (visibility, selection, exact scope) for both SQL backends: postgresScope, libsqlScope
     rows.ts             row types, column lists, row normalization
     queries/            memories, events, meta SQL on a SqlExecutor
     migrations/         Postgres migration runner, inspect.ts (read-only report), text-search.ts (setTextSearchConfig) and bundled.ts (generated)
     text-search.ts      content_tsv's text search configuration: read, resolve, change statements
     tables.ts           table names for a schemaName (or search_path), schema name validation
     pgvector.ts         assertPgvectorVersion
-    libsql/             the libSQL backend's SQL: executor.ts (adapter over the client), sql.ts (?NNN params, rows, blob vectors), queries.ts, migrations.ts (runner, report, tokenizer change), bundled.ts (generated); see features/libsql.md
+    libsql/             the libSQL backend's SQL: executor.ts (adapter over the client), sql.ts (?NNN params, quoted columns, rows, blob vectors), queries.ts, migrations.ts (runner, report, tokenizer change), bundled.ts (generated); see features/libsql.md
   retrieval/scorer.ts   cosine, lexical overlap, rank fusion, boosts
   context/              context(): formatters, token budget
   embedders/            openai, openai-compatible, voyage, cohere, google (fetch only); each file is an export

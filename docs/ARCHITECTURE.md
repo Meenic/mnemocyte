@@ -2115,8 +2115,9 @@ Dated 2026-10-26 unless noted.
       or more matching code lines (comments, imports and lone brackets
       skipped). The ones that matter are the scope predicates
       (`visibilityConditions`, `selectorConditions` and
-      `exactScopeConditions`), which differ only in their parameter type
-      and in the always-true literal (`TRUE` against `1`), the driver
+      `exactScopeConditions`), which differ only in their parameter type,
+      the always-true literal (`TRUE` against `1`) and column quoting
+      (found when `chore/shared-scope-sql` landed), the driver
       message trimming
       (`driverDetail`) and the consolidation conflict checks. The scope
       predicate is the rule every query depends on, so it should exist

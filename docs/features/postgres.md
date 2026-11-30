@@ -266,9 +266,10 @@ migration adds, so untracked schemas at that level are still adopted. Then
 change `renderDrizzleSchema` in `src/cli/drizzle.ts` the same way:
 `test/contract/drizzle-schema.test.ts` runs the generated schema through
 drizzle-kit and fails until its catalog matches a fresh install, and the
-release notes tell drizzle-kit users to run `generate` again (see
-[cli.md](./cli.md#generate)). The table definitions in `src/db/schema.ts`
-were removed with `0003`; their inferred types blocked
+changelog's `### Schema` entry tells drizzle-kit users what their next
+`drizzle-kit generate` writes (see [cli.md](./cli.md#generate) and
+[DEVELOPMENT.md](../DEVELOPMENT.md#schema-entries)). The table
+definitions in `src/db/schema.ts` were removed with `0003`; their inferred types blocked
 `isolatedDeclarations`, so the Drizzle schema is generated text instead.
 
 ### Adding a migration
@@ -296,9 +297,15 @@ Each new migration touches:
   `pnpm migration:bundle`;
 - `renderDrizzleSchema` (`src/cli/drizzle.ts`), or `renderDrizzleSetupSql`
   when drizzle-orm cannot express the change;
-  `test/contract/drizzle-schema.test.ts` fails until the catalogs match,
-  and the CHANGELOG tells drizzle-kit users to run `generate` again
+  `test/contract/drizzle-schema.test.ts` fails until the catalogs match
   (decision 52);
+- a test in `test/contract/drizzle-schema.test.ts` that pins what
+  drizzle-kit's `generateMigration` writes from the previous release's
+  schema file to the new one, and a `### Schema` entry in `[Unreleased]`
+  that names the migration file, says what those statements are and
+  whether they rewrite a table or drop a column. `release:check` fails
+  without the entry ([DEVELOPMENT.md](../DEVELOPMENT.md#schema-entries),
+  decision 108);
 - every integration test's migration list (`test/integration/*.ts`,
   `schema-v2.ts`), whose first statement must fail with `42701` on a rerun;
 - the "N of N applied" CLI expectations in `test/contract/cli.test.ts`,

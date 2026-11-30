@@ -6,7 +6,8 @@ import { ROOT, run, usageError } from "./run.ts";
 const USAGE = `Usage: pnpm release:check
 
 Checks each package's changelog: the package.json version has its heading
-and link, and every entry opens with a bold lead-in that ends with a period.`;
+and link, every entry opens with a bold lead-in that ends with a period,
+and each migration from 0005 up has a "### Schema" entry naming its file.`;
 
 run(USAGE, (positionals) => {
 	if (positionals.length > 0) return usageError(USAGE);

@@ -320,7 +320,11 @@ From then on, drizzle-kit manages these tables:
   language of the file it wrote. It replaces its own file, never one it
   did not write. Then run `drizzle-kit generate`, read the migration, and
   `drizzle-kit migrate`. When nothing changed, `generate` says the file is
-  up to date.
+  up to date. A release that adds a migration lists it under "Schema" in
+  the [changelog](../../CHANGELOG.md): what `drizzle-kit generate` should
+  write, whether it rewrites a table or drops a column, and what to
+  change in the SQL when drizzle-kit would lose data that Mnemocyte's own
+  migration keeps.
 - **To change the [keyword search language](#keyword-search-language),**
   run `generate` with the new `--text-search-config` (it is the only time
   the flag is needed), then

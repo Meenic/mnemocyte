@@ -64,12 +64,22 @@ describe("planReleases", () => {
 		expect(plan(root, "mnemocyte")[0]?.reason).toBe("minor: Deprecated");
 	});
 
+	it("proposes minor for a Schema section", () => {
+		const root = makeRepo({
+			rootChangelog: ROOT_CHANGELOG.replace(
+				"### Added\n\n- **Save",
+				"### Schema\n\n- **Save",
+			),
+		});
+		expect(plan(root, "mnemocyte")[0]?.reason).toBe("minor: Schema");
+	});
+
 	it("proposes patch otherwise", () => {
 		const root = makeRepo({ mcpChangelog: MCP_WITH_FIX });
 		const [release] = plan(root, "@mnemocyte/mcp");
 		expect([release?.to, release?.reason]).toEqual([
 			"0.1.1",
-			"patch: no Added or Deprecated",
+			"patch: no Added, Deprecated or Schema",
 		]);
 	});
 

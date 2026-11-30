@@ -24,6 +24,13 @@ export interface ReleasePackage {
 	 * predate the lead-in format.
 	 */
 	readonly checkedFrom: string;
+	/**
+	 * The folder of its numbered Postgres migrations (`0005_name.sql`), from
+	 * the repository root, and the first number that needs a `### Schema`
+	 * entry naming the file. drizzle-kit installations exist from 1.2.0, so
+	 * no earlier migration has one.
+	 */
+	readonly migrations?: { readonly directory: string; readonly from: number };
 }
 
 export const PACKAGES: readonly ReleasePackage[] = [
@@ -35,6 +42,7 @@ export const PACKAGES: readonly ReleasePackage[] = [
 		title: "mnemocyte",
 		latest: true,
 		checkedFrom: "1.0.0",
+		migrations: { directory: "packages/mnemocyte/migrations", from: 5 },
 	},
 	{
 		name: "@mnemocyte/mcp",

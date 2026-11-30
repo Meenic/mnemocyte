@@ -92,3 +92,57 @@ describe("checkReleases", () => {
 		]);
 	});
 });
+
+describe("checkReleases on migrations", () => {
+	const MIGRATIONS = [
+		"0004_audit_memory_id.sql",
+		"0005_scope_key_index.sql",
+		"fresh-install.sql",
+	];
+	const SCHEMA =
+		"### Schema\n\n" +
+		"- **`0005_scope_key_index.sql`: `drizzle-kit generate` writes one\n" +
+		"  `CREATE UNIQUE INDEX`; it rewrites no table and drops no column.**\n" +
+		"  The statement and what to do with it.\n\n";
+	const MISSING =
+		'CHANGELOG.md: packages/mnemocyte/migrations/0005_scope_key_index.sql has no "### Schema" entry ' +
+		"whose lead-in names it and says what drizzle-kit generate writes for it.";
+
+	it("fails on a migration from 0005 up without a Schema entry", () => {
+		// 0004 and fresh-install.sql need none.
+		expect(check(makeRepo({ migrations: MIGRATIONS }))).toEqual([MISSING]);
+	});
+
+	it("passes with the entry in Unreleased", () => {
+		const root = makeRepo({
+			migrations: MIGRATIONS,
+			rootChangelog: ROOT_CHANGELOG.replace(
+				"## [Unreleased]\n\n",
+				`## [Unreleased]\n\n${SCHEMA}`,
+			),
+		});
+		expect(check(root)).toEqual([]);
+	});
+
+	it("passes with the entry in a release", () => {
+		const root = makeRepo({
+			migrations: MIGRATIONS,
+			rootChangelog: ROOT_CHANGELOG.replace(
+				"[upgrading](docs/guide/upgrading.md#10--11).\n\n",
+				`[upgrading](docs/guide/upgrading.md#10--11).\n\n${SCHEMA}`,
+			),
+		});
+		expect(check(root)).toEqual([]);
+	});
+
+	it("does not count the file named under another heading", () => {
+		const root = makeRepo({
+			migrations: MIGRATIONS,
+			rootChangelog: ROOT_CHANGELOG.replace(
+				"## [Unreleased]\n\n",
+				`## [Unreleased]\n\n${SCHEMA.replace("### Schema", "### Changed")}`,
+			),
+		});
+		expect(check(root)).toEqual([MISSING]);
+	});
+});

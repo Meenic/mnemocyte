@@ -79,6 +79,24 @@ describe("releaseNotes", () => {
 		);
 	});
 
+	it("prints a Schema group under its heading, before Added", () => {
+		const root = makeRepo({
+			rootChangelog: ROOT_CHANGELOG.replace(
+				"[upgrading](docs/guide/upgrading.md#10--11).\n\n",
+				"[upgrading](docs/guide/upgrading.md#10--11).\n\n### Schema\n\n" +
+					"- **`0005_scope_key_index.sql`: `drizzle-kit generate` writes one\n" +
+					"  `CREATE UNIQUE INDEX`; it rewrites no table and drops no column.**\n" +
+					"  The statement.\n\n",
+			),
+		});
+		expect(
+			releaseNotes({ root, pkg: mnemocyte }).split("\n\n").slice(1, 3),
+		).toEqual([
+			"### Schema",
+			"- `0005_scope_key_index.sql`: `drizzle-kit generate` writes one `CREATE UNIQUE INDEX`; it rewrites no table and drops no column.",
+		]);
+	});
+
 	it("points an anchor at the changelog itself", () => {
 		const root = makeRepo({
 			rootChangelog: ROOT_CHANGELOG.replace(

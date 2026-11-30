@@ -139,7 +139,7 @@ pnpm lint:package      # build, pack, publint and attw on the tarball
 pnpm test:mcp          # @mnemocyte/mcp alone; see the other *:mcp scripts
 pnpm test:loader       # @mnemocyte/loader, the loader both bins bundle
 pnpm test:release      # @mnemocyte/release's tests, then release:check
-pnpm release:check     # each changelog's version heading, link and lead-ins
+pnpm release:check     # version headings, links, lead-ins, Schema entries
 pnpm release:notes mnemocyte   # a version's GitHub release text
 pnpm release:prepare mnemocyte # bump and move [Unreleased] (writes files)
 ```

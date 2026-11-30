@@ -104,8 +104,9 @@ workspace package there). Its tests are its own
 [features/cli.md](./features/cli.md#loading-the-memory-file).
 `@mnemocyte/release` is `packages/release/`: `src/packages.ts` lists
 the published packages (name, folder, changelog, tag prefix, GitHub
-release title, whether it is the repository's latest release, and the
-oldest release `release:check` reads), `src/changelog.ts` parses a Keep a
+release title, whether it is the repository's latest release, the
+oldest release `release:check` reads, and for `mnemocyte` the
+migrations that need a Schema entry), `src/changelog.ts` parses a Keep a
 Changelog file, and `src/bin/` holds the three commands and `list.ts`,
 which release.yml's plan job runs ("Releasing").
 It is `"private": true` and never published. Node runs its TypeScript
@@ -999,7 +1000,7 @@ when the release calls it (`workflow_call`). It has these jobs:
 | `Neon HTTP integration` | `test:integration:neon` through the local Neon proxy in front of Postgres 17, on Node 24 | the same files as the Postgres jobs |
 | `Site` | the root `lint`, then the site's typecheck, test and build | `apps/site/**`, `packages/release/**` (the changelog parser it uses), `CHANGELOG.md` |
 | `Links` | `checktypes:scripts` (the root `scripts/`), then `test:links` (relative links and anchors in the Markdown) | `docs/**`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md`, `LICENSE`, `examples/README.md`, `apps/site/AGENTS.md`, `scripts/**`, the root `tsconfig.json`, `packages/mcp/README.md`, `packages/mcp/CHANGELOG.md` |
-| `Release check` | `checktypes:release`, then `test:release` (the release scripts' tests, then `release:check`) | `packages/release/**`, `CHANGELOG.md`, `packages/mcp/CHANGELOG.md`, `packages/mcp/package.json` |
+| `Release check` | `checktypes:release`, then `test:release` (the release scripts' tests, then `release:check`) | `packages/release/**`, `CHANGELOG.md`, `packages/mcp/CHANGELOG.md`, `packages/mcp/package.json`, `packages/mnemocyte/migrations/**` |
 | `MCP (Node 22.18/24/26)` | `test:mcp` (build `mnemocyte`, then `@mnemocyte/mcp`'s build and tests); on Node 24 also `checktypes:mcp`, `lint` and `lint:package:mcp` | `packages/mcp/**`, `packages/loader/**` (the loader it bundles), `packages/mnemocyte/src/**` (the public API it uses), `LICENSE` |
 
 - A change to `.github/**`, the root `package.json`,
@@ -1035,9 +1036,10 @@ when the release calls it (`workflow_call`). It has these jobs:
   itself. `packages/mcp/package.json` is on the MCP list, not the list
   that runs every job; a dependency change also changes `pnpm-lock.yaml`,
   which is.
-- `Release check` reads only the two changelogs and the two
-  `package.json` versions, so a PR that touches none of them cannot
-  change its result. `packages/mnemocyte/package.json` is not on its
+- `Release check` reads only the two changelogs, the two
+  `package.json` versions and the names of the files in
+  `packages/mnemocyte/migrations/`, so a PR that touches none of them
+  cannot change its result. `packages/mnemocyte/package.json` is not on its
   list because it already runs every job. `release.yml` calls `ci.yml`
   before it publishes, so a release runs it too.
 - Lint and the type-level checks give the same result on every Node
@@ -1221,8 +1223,9 @@ When to release (agreed 2026-11-15), with no fixed schedule:
   temporary private fork, release, and publish the advisory once npm has
   the version.
 - **Minor (1.x.0):** after a group of features lands, such as a finished
-  ROADMAP section. Any `Added` or `Deprecated` entry in `[Unreleased]`
-  makes the next version a minor.
+  ROADMAP section. Any `Added`, `Deprecated` or `Schema` entry in
+  `[Unreleased]` makes the next version a minor, so a migration never
+  ships in a patch.
 - **Major (2.0):** only for changes that break the documented API. The
   ROADMAP is a work queue; its items ship across 1.x minors, grouped by
   a section's release plan where it has one ("Drivers, CLI and ORMs").
@@ -1231,8 +1234,8 @@ When to release (agreed 2026-11-15), with no fixed schedule:
 
 1. On a `chore/release-vX.Y.Z` branch, run `pnpm release:prepare
    mnemocyte`. It reads `[Unreleased]` and picks the version: minor when
-   it has an `Added` or `Deprecated` section, else patch. It stops on a
-   `**Breaking…**` lead-in or a `### Breaking…` section, since a major is
+   it has an `Added`, `Deprecated` or `Schema` section, else patch. It
+   stops on a `**Breaking…**` lead-in or a `### Breaking…` section, since a major is
    the maintainer's call; name the version then (`mnemocyte@2.0.0`). A
    version or `@patch`, `@minor`, `@major` after the name also overrides
    the proposal, so a release candidate is `mnemocyte@1.5.0-rc.1`. It
@@ -1525,3 +1528,43 @@ as a lead-in sentence, then the details:
 - **The CLI reads `.env.local`, then `.env`.** That is the order Next.js
   uses, so a Next.js app no longer needs `--env-file .env.local`.
 ```
+
+#### Schema entries
+
+A version that adds a Postgres migration opens with a `### Schema`
+group, before `### Added`, with one entry per migration file (decision
+108). It is for apps whose tables drizzle-kit manages
+([guide/postgres.md](./guide/postgres.md#manage-the-tables-with-drizzle-kit)):
+after an upgrade they run `mnemocyte generate --adapter drizzle`, then
+`drizzle-kit generate`, which compares the old and new schema files and
+knows nothing about the data Mnemocyte's own migration carries over. The
+lead-in names the file, says what `drizzle-kit generate` writes, and
+whether that rewrites a table or drops a column; the details follow it.
+The file name and statement here are made up:
+
+```markdown
+### Schema
+
+- **`0005_scope_key_index.sql`: after `mnemocyte generate`, `drizzle-kit
+  generate` writes one `CREATE UNIQUE INDEX`; it rewrites no table and
+  drops no column.** The statement, how long it locks the table, and
+  what changes in the custom migration.
+```
+
+When drizzle-kit would lose data the migration keeps, for example a drop
+and add where the migration renames or copies a column, the lead-in says
+so and the details give the SQL to use instead. The release text prints
+the group under its heading and the site lists the lead-in with the
+others, so it has to read on its own. Take the statements from a test
+(features/postgres.md, "Adding a migration"), not from reading the
+migration.
+
+`release:check` fails when a numbered file in
+`packages/mnemocyte/migrations/` from 0005 up (`migrations.from` in
+`packages/release/src/packages.ts`) has no `### Schema` entry whose
+lead-in contains its file name, in `[Unreleased]` or a checked release.
+So it fails on the PR that adds the migration, and the `Release check`
+job runs on changes to that folder. It checks the name only, not the
+wording. Earlier migrations need none: 0004 shipped in 1.1.0, before
+`generate --adapter drizzle` (1.2.0). A `Schema` group also makes
+`release:prepare` propose a minor.

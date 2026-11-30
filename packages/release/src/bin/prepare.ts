@@ -6,8 +6,8 @@ import { ROOT, run, today, usageError } from "./run.ts";
 const USAGE = `Usage: pnpm release:prepare <package>[@<version|patch|minor|major>] ...
 
 Bumps each package and moves its [Unreleased] entries under the new
-version. Without @, the version is minor for an Added or Deprecated
-section, else patch; a **Breaking** entry needs the version named.
+version. Without @, the version is minor for an Added, Deprecated or
+Schema section, else patch; a **Breaking** entry needs the version named.
 Packages: ${PACKAGES.map((p) => p.name).join(", ")}.`;
 
 run(USAGE, (positionals) => {

@@ -2581,3 +2581,37 @@ Dated 2026-10-26 unless noted.
     - **The same text in both packages,** with a test in each for the
       key phrases. Whether models now save less or split facts is not
       checked live.
+108. **A `### Schema` entry per migration** (2026-11-30, landed with
+    `chore/release-schema-notes`): drizzle-kit installations upgrade with
+    `mnemocyte generate --adapter drizzle`, then `drizzle-kit generate`
+    (decision 52). drizzle-kit diffs the new schema file against its last
+    snapshot, not the database, and asks interactively when it cannot
+    tell a rename from a drop and add; its `generate` and migrations pages
+    say nothing about keeping data. So it can write a table rewrite or a dropped column where
+    Mnemocyte's own migration keeps the data, and the release text
+    (decision 99) said nothing about it. The maintainer took these
+    recommendations:
+    - **Its own `### Schema` group, one entry per migration file,** whose
+      lead-in names the file, what `drizzle-kit generate` writes, and
+      whether that rewrites a table or drops a column. The release text
+      prints it under its heading; the site lists every lead-in without
+      headings, so the lead-in must read on its own. A `**Schema: …**`
+      entry under `### Added` or `### Changed` would sit among the
+      features, and the intro is one paragraph that the site shows as the
+      section's title.
+    - **First in the section,** before `### Added`, so it leads both the
+      release text and the site's list for that version, and people
+      upgrading read it before they run anything.
+    - **`release:check` requires it** for each numbered migration from
+      0005 up, by file name in a Schema lead-in in `[Unreleased]` or a
+      checked release, so the PR that adds the migration writes it, and
+      the `Release check` job runs on `packages/mnemocyte/migrations/`.
+      It checks the name, not the wording. 0004 shipped in 1.1.0, before
+      `generate --adapter drizzle` (1.2.0), so no earlier migration
+      needs one.
+    - **The statements come from a test** pinning drizzle-kit's
+      `generateMigration` from the previous release's schema file to the
+      new one (features/postgres.md, "Adding a migration"); how that test
+      keeps the previous file is the first migration PR's choice.
+    - **A Schema group makes `release:prepare` propose a minor,** as
+      `Added` does, so a migration never ships in a patch.

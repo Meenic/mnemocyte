@@ -67,7 +67,7 @@ jobs:
           site='^(apps/site/|packages/release/|CHANGELOG\.md$)'
           links='^(docs/|README\.md$|CHANGELOG\.md$|CONTRIBUTING\.md$|SECURITY\.md$|AGENTS\.md$|LICENSE$|examples/README\.md$|apps/site/AGENTS\.md$|scripts/|tsconfig\.json$|packages/mcp/(README|CHANGELOG)\.md$)'
           mcp='^(packages/mcp/|packages/loader/|packages/mnemocyte/src/|LICENSE$)'
-          release='^(packages/release/|CHANGELOG\.md$|packages/mcp/(CHANGELOG\.md|package\.json)$)'
+          release='^(packages/release/|CHANGELOG\.md$|packages/mcp/(CHANGELOG\.md|package\.json)$|packages/mnemocyte/migrations/)'
 
           files=''
           all=true
@@ -290,8 +290,9 @@ jobs:
 
   # The release scripts' tests and `pnpm release:check`: each package's
   # version has its changelog heading (which the release text reads) and
-  # link (which the next release's compare link reads), and every entry
-  # has a lead-in that ends with a period. release.yml runs it too.
+  # link (which the next release's compare link reads), every entry has a
+  # lead-in that ends with a period, and each migration from 0005 up has its
+  # `### Schema` entry. release.yml runs it too.
   release:
     name: Release check
     needs: changes

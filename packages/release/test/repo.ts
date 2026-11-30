@@ -31,7 +31,12 @@ export interface RepoInput {
 	readonly mcpChangelog?: string;
 	readonly mnemocyteVersion?: string;
 	readonly mcpVersion?: string;
+	/** Files in packages/mnemocyte/migrations/. */
+	readonly migrations?: readonly string[];
 }
+
+/** Migrations before 0005 and unnumbered files need no Schema entry. */
+const MIGRATIONS = ["0004_audit_memory_id.sql", "fresh-install.sql"];
 
 const created: string[] = [];
 
@@ -41,7 +46,10 @@ afterEach(() => {
 	}
 });
 
-/** A folder with both changelogs and both package.json files. */
+/**
+ * A folder with both changelogs, both package.json files and mnemocyte's
+ * migrations folder (empty files).
+ */
 export function makeRepo(input: RepoInput = {}): string {
 	const root = mkdtempSync(join(tmpdir(), "mnemocyte-release-"));
 	created.push(root);
@@ -57,6 +65,10 @@ export function makeRepo(input: RepoInput = {}): string {
 		"packages/mcp/package.json",
 		`${JSON.stringify({ name: "@mnemocyte/mcp", version: input.mcpVersion ?? "0.1.0" }, null, "\t")}\n`,
 	);
+	mkdirSync(join(root, "packages/mnemocyte/migrations"));
+	for (const file of input.migrations ?? MIGRATIONS) {
+		write(root, `packages/mnemocyte/migrations/${file}`, "");
+	}
 	return root;
 }
 

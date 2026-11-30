@@ -834,7 +834,7 @@ release, since the guide is read from `main`.
   and libSQL showed the generated SQL did not change;
   `test/db/scope.test.ts` pins a few outputs per dialect. No release of
   its own.
-- [ ] `chore/release-schema-notes`: the release text gains a line for each
+- [x] `chore/release-schema-notes`: the release text gains a line for each
   schema change: what `drizzle-kit generate` will write after `mnemocyte
   generate`, and whether it rewrites a table or drops a column, because
   drizzle-kit compares schemas and knows nothing about the data
@@ -842,6 +842,14 @@ release, since the guide is read from `main`.
   from the changelog since decision 99, so the line goes in the
   version's changelog section, in a form `pnpm release:notes` and the
   site show.
+  Landed (decision 108): a `### Schema` group first in the section, one
+  entry per migration file whose lead-in names it, says what drizzle-kit
+  writes and whether that rewrites a table or drops a column.
+  `release:check` fails on a numbered migration from 0005 up without
+  one, so the migration's own PR writes it, and a Schema group makes
+  `release:prepare` propose a minor; see
+  [DEVELOPMENT.md](./DEVELOPMENT.md#schema-entries). No release of its
+  own.
 - [ ] `feat/installation-from-catalog`: read the embedding size from the
   embedding column's type modifier, as `inspect.ts` and `runner.ts` already
   do, instead of failing with `"INSTALLATION_INVALID"` when the
@@ -865,7 +873,10 @@ release, since the guide is read from `main`.
   both queries. Decided (decision 80): the old `NULLS NOT DISTINCT` index
   stays for one minor release, so clients on the previous version keep
   their `ON CONFLICT` target during a deploy; `drizzle-kit push` stays
-  unsupported (see Later).
+  unsupported (see Later). `release:check` fails until `[Unreleased]` has
+  0005's `### Schema` entry, with the statements from a test of
+  drizzle-kit's `generateMigration` from the 1.5 schema file to the new
+  one (decision 108); decide there how the test keeps the 1.5 file.
 - [ ] `docs/migration-tools`: a guide section on applying Mnemocyte's
   migrations with the team's own tool (Prisma Migrate with
   `--create-only`, the Supabase CLI, Flyway, dbmate, Knex,

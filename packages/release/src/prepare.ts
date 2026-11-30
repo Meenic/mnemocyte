@@ -129,10 +129,13 @@ function planRelease(
 			);
 		}
 		const headings = unreleased.groups.map((group) => group.heading);
-		const minor = headings.find((h) => /^(added|deprecated)$/i.test(h));
+		// A migration (its Schema entry) ships in a minor, as features do.
+		const minor = headings.find((h) => /^(added|deprecated|schema)$/i.test(h));
 		const bump: Bump = minor ? "minor" : "patch";
 		to = bumpVersion(from, bump);
-		reason = minor ? `minor: ${minor}` : "patch: no Added or Deprecated";
+		reason = minor
+			? `minor: ${minor}`
+			: "patch: no Added, Deprecated or Schema";
 	} else if (isBump(spec)) {
 		to = bumpVersion(from, spec);
 		reason = `given: ${spec}`;

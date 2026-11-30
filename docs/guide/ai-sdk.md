@@ -64,7 +64,7 @@ included, and records access if `trackAccess` is on.
 
 | Input | |
 |---|---|
-| `content` | Required. The memory as a short sentence. |
+| `content` | Required. One fact, as a short sentence. |
 | `kind` | Defaults to `"fact"`. |
 | `importance` | Defaults to `"normal"`. |
 
@@ -72,6 +72,31 @@ Returns `{ id }`. The memory is stored at the bound scope with
 `source: "saveMemory"`, so you can tell model-written memories from your
 own. The model cannot set a `key`, tags, metadata, confidence or expiry;
 input limits are the same as for `add`.
+
+The description tells the model to save when the user asks it to
+remember something or states a lasting fact, never a guess, and one fact
+per call, so that a sentence holding a name, a city and a job becomes
+three memories and forgetting one leaves the others. It is a request, not
+a rule the model must follow: check what yours saves.
+
+If you use [extraction](#extracting-memories-with-your-model)
+(`withMemory`'s `save: { model }`), you often do not need `saveMemory`:
+extraction already stores lasting facts after each turn, with keys that
+update when a fact changes, while a `saveMemory` memory stays as written.
+Leave the tool out, or have it save only on request:
+
+```ts
+const { saveMemory, ...rest } = memoryTools({ memory: user });
+
+const tools = {
+  ...rest,
+  saveMemory: {
+    ...saveMemory,
+    description:
+      "Save one fact about the user, only when they ask you to remember it. One fact per call.",
+  },
+};
+```
 
 ### `forgetMemory`
 

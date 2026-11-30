@@ -304,7 +304,7 @@ const SAVE_INPUT: JsonObject = {
 		content: {
 			type: "string",
 			description:
-				"The memory as a short standalone sentence, for example: Prefers metric units.",
+				"One fact, as a short standalone sentence, for example: Prefers metric units.",
 		},
 		kind: {
 			type: "string",
@@ -418,7 +418,7 @@ export function saveTool(
 		name: "saveMemory",
 		title: "Save a memory",
 		description:
-			"Save one durable fact about the user, such as a preference, a goal or a personal detail they shared, so later conversations can recall it. Save each fact once, as a short standalone sentence. Never save passwords, keys, payment details or other secrets.",
+			"Save a lasting fact about the user, such as a preference, a goal or a personal detail, when they ask you to remember it or state it themselves. Never save what you inferred or guessed. One fact per call: when a message holds several facts, such as a name, a city and a job, make separate calls. Save each fact once. Never save passwords, keys, payment details or other secrets.",
 		inputSchema: schema(SAVE_INPUT, validateSaveInput),
 		outputSchema: outputSchema(SAVE_OUTPUT),
 		annotations: {

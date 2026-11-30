@@ -202,7 +202,9 @@ them.
   including a prompt injection, can be stored and come back in later
   searches and `context()` output for the same user. Memories it writes
   carry `source: "saveMemory"`; leave `saveMemory` out of the tool set, or
-  require approval for it, where that matters.
+  require approval for it, where that matters. Its description asks for
+  one fact per call, saved only when the user asks or states it, but a
+  model can still save unasked or put several facts in one memory.
 - **`forgetMemory` reaches shared memories.** On a client bound to an
   `agentId` or `sessionId`, it can also delete the entity's memories shared
   by every agent or session, as `delete` can.

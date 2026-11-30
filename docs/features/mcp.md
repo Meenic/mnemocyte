@@ -49,7 +49,8 @@ The tools repeat `memoryTools` from `mnemocyte/ai-sdk` (names,
 descriptions, input fields, limits, output shapes, error messages, `source:
 "saveMemory"`, `dependents: "delete"`), because that entry imports `ai`.
 A change to one should reach the other in the same PR; no test compares
-them, since this package does not depend on `ai`.
+them, since this package does not depend on `ai`, but both test the same
+phrases of `saveMemory`'s description.
 
 - **Schemas.** The SDK's `registerTool` takes a Standard Schema with a
   JSON Schema converter (`StandardSchemaWithJSON`). Each input schema is a

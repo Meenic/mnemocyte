@@ -8,6 +8,14 @@ marked **Breaking**. `mnemocyte`'s own changes are in the
 
 ## [Unreleased]
 
+### Changed
+
+- **`saveMemory` asks for one fact per call.** The description now tells
+  the model to save when the user asks it to remember something or
+  states a lasting fact, never a guess, and to split a message holding
+  several facts into separate calls, as the `mnemocyte` AI SDK tool does
+  ([the guide](../../docs/guide/mcp.md#tools)).
+
 ## [0.3.0] - 2026-11-27
 
 `forgetMemory` returns the content it deleted, so a model that passed the

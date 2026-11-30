@@ -204,7 +204,7 @@ last item was found in the Luna runs and ships after 1.5.0.
   the docs and the 1.5.0 intro, and link GitHub's Actions limits page,
   whose "Gate approval time" is 30 days. Landed
   (decision 82 for 524).
-- [ ] `fix/save-memory-one-fact`: in the Luna runs (`openai/gpt-6-luna`,
+- [x] `fix/save-memory-one-fact`: in the Luna runs (`openai/gpt-6-luna`,
   low reasoning, 13 runs on `b50cf94`), the model called `saveMemory`
   unasked in the first turn in 5 of 13 runs, despite the app's
   instructions. It saved one sentence holding name, city, job and diet.
@@ -222,7 +222,8 @@ last item was found in the Luna runs and ships after 1.5.0.
   first" message but answered without searching or trying again in the
   same turn (4 of 5 runs, markdown context); no change proposed. The
   forget fix held: no false "deleted", and Luna searched first in 13 of
-  13 runs.
+  13 runs. Landed (decision 107): save when asked or stated, since MCP
+  users cannot change the description.
 
 ## Discoverability
 

@@ -14,6 +14,25 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
 
 ### Changed
 
+- **A missing `installation` row is written for you.** When
+  `mnemocyte_meta` has no row, the first `add` or `search` writes it with
+  the size and vector type of the embedding column and the model of the
+  stored memories (or your embedder's), instead of throwing
+  `"INSTALLATION_INVALID"`. So `mnemocyte generate --adapter drizzle` no
+  longer prints the `INSERT` for the custom migration, and a deleted row
+  comes back on its own. Your app's database role needs `INSERT` on
+  `mnemocyte_meta`. Running `generate` again rewrites only the file's
+  header comment, and `drizzle-kit generate` then writes nothing. If you
+  set up drizzle-kit with 1.6 and may roll back to 1.5 before the first
+  `add` or `search`, insert the row as the
+  [guide](docs/guide/postgres.md#manage-the-tables-with-drizzle-kit)
+  shows.
+- **`mnemocyte check` passes on a missing `installation` row.**
+  `INSTALLATION_ROW_MISSING` is now a note, not a problem. A missing row
+  over an embedding column declared without a size is the new problem
+  `EMBEDDING_COLUMN_INVALID`
+  ([the codes](docs/guide/cli.md#json-output)).
+
 - **`saveMemory` asks for one fact per call.** The AI SDK tool's
   description now tells the model to save when the user asks it to
   remember something or states a lasting fact, never a guess, and to

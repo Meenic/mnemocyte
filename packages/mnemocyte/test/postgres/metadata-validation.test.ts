@@ -16,6 +16,7 @@ interface FakeHandle {
 	getDistinctSelectCount(): number;
 	getExecuteCount(): number;
 	getMeta(): FakeMetaRow | null;
+	getInsertCount(): number;
 	getSelectCount(): number;
 	getUpdateCount(): number;
 }
@@ -27,12 +28,17 @@ interface FakeHandle {
 function createFakeHandle(options: {
 	metaRows?: FakeMetaRow[];
 	storedModels?: string[];
+	/** The embedding column the catalog reports. @defaultValue vector(1536) */
+	column?: { dimensions: number; vectorType: string } | null;
+	/** A row another process writes just before this one's INSERT. */
+	concurrentRow?: FakeMetaRow;
 	error?: unknown;
 	executeError?: unknown;
 }): FakeHandle {
 	const metaRows = options.metaRows?.map((row) => ({ ...row })) ?? [];
 	let distinctSelectCount = 0;
 	let executeCount = 0;
+	let insertCount = 0;
 	let selectCount = 0;
 	let updateCount = 0;
 	const handle: SqlExecutor = {
@@ -43,6 +49,31 @@ function createFakeHandle(options: {
 					throw options.error;
 				}
 				return metaRows.map((row) => ({ ...row })) as Row[];
+			}
+			if (sql.includes("a.atttypmod")) {
+				const column =
+					options.column === undefined
+						? { dimensions: 1536, vectorType: "vector" }
+						: options.column;
+				return (column === null ? [] : [column]) as Row[];
+			}
+			if (sql.includes("INSERT INTO mnemocyte_meta")) {
+				insertCount += 1;
+				if (options.concurrentRow && metaRows.length === 0) {
+					metaRows.push({ ...options.concurrentRow });
+				}
+				if (metaRows.some((row) => row.key === "installation")) {
+					return [];
+				}
+				const [key, embeddingDimensions, embeddingModel, vectorType] = params;
+				const row = {
+					key,
+					embeddingDimensions,
+					embeddingModel,
+					vectorType,
+				} as FakeMetaRow;
+				metaRows.push(row);
+				return [{ ...row }] as Row[];
 			}
 			if (sql.includes("FROM pg_extension")) {
 				return [{ version: "0.8.7" }] as Row[];
@@ -92,6 +123,9 @@ function createFakeHandle(options: {
 		getMeta() {
 			const meta = metaRows[0];
 			return meta ? { ...meta } : null;
+		},
+		getInsertCount() {
+			return insertCount;
 		},
 		getSelectCount() {
 			return selectCount;
@@ -368,7 +402,7 @@ describe("Postgres metadata validation", () => {
 		}
 	});
 
-	test("reports a missing installation row as a migration error before embedding", async () => {
+	test("writes a missing installation row from the embedding column", async () => {
 		const embedCalls: string[] = [];
 		const fake = createFakeHandle({ metaRows: [] });
 		const client = createPostgresClient(
@@ -376,14 +410,119 @@ describe("Postgres metadata validation", () => {
 			fake.handle,
 		);
 
-		const error = await expectMnemocyteError(
-			client.search({ scope: testScope("alice"), query: "hello" }),
-			"MIGRATION",
-			"INSTALLATION_INVALID",
+		await client.search({ scope: testScope("alice"), query: "hello" });
+		await client.search({ scope: testScope("alice"), query: "again" });
+		expect(fake.getMeta()).toEqual(installationMeta(1536));
+		expect(fake.getInsertCount()).toBe(1);
+		expect(embedCalls).toEqual(["hello", "again"]);
+	});
+
+	test("writes halfvec and the stored memories' model", async () => {
+		const fake = createFakeHandle({
+			metaRows: [],
+			column: { dimensions: 3072, vectorType: "halfvec" },
+			storedModels: ["metadata-test"],
+		});
+		const client = createPostgresClient(createConfig(3072, []), fake.handle);
+
+		await client.search({ scope: testScope("alice"), query: "hello" });
+		expect(fake.getMeta()).toEqual({
+			...installationMeta(3072),
+			vectorType: "halfvec",
+		});
+	});
+
+	test("writes no row when the embedder or the stored memories do not fit", async () => {
+		const wrongSize = createFakeHandle({ metaRows: [] });
+		const sizeEmbeds: string[] = [];
+		await expectMnemocyteError(
+			createPostgresClient(
+				createConfig(768, sizeEmbeds),
+				wrongSize.handle,
+			).search({ scope: testScope("alice"), query: "hello" }),
+			"CONFIG",
+			"DIMENSIONS_MISMATCH",
 		);
-		expect(error.message).toContain('no "installation" row');
-		expect(error.message).not.toContain("mnemocyte migrate");
-		expect(embedCalls).toEqual([]);
+		expect(wrongSize.getInsertCount()).toBe(0);
+		expect(sizeEmbeds).toEqual([]);
+
+		const mixed = createFakeHandle({
+			metaRows: [],
+			storedModels: ["a", "b"],
+		});
+		await expectMnemocyteError(
+			createPostgresClient(createConfig(1536, []), mixed.handle).search({
+				scope: testScope("alice"),
+				query: "hello",
+			}),
+			"MIGRATION",
+			"MIXED_MODELS",
+		);
+		expect(mixed.getInsertCount()).toBe(0);
+
+		// One stored model that is not the embedder's: the row records it.
+		const other = createFakeHandle({ metaRows: [], storedModels: ["other"] });
+		await expectMnemocyteError(
+			createPostgresClient(createConfig(1536, []), other.handle).search({
+				scope: testScope("alice"),
+				query: "hello",
+			}),
+			"CONFIG",
+			"MODEL_MISMATCH",
+		);
+		expect(other.getMeta()).toEqual(installationMeta(1536, "other"));
+	});
+
+	test("reports a missing row over a column without a size before embedding", async () => {
+		for (const column of [
+			{ dimensions: -1, vectorType: "vector" },
+			{ dimensions: -1, vectorType: "bytea" },
+		]) {
+			const embedCalls: string[] = [];
+			const fake = createFakeHandle({ metaRows: [], column });
+			const client = createPostgresClient(
+				createConfig(1536, embedCalls),
+				fake.handle,
+			);
+
+			const error = await expectMnemocyteError(
+				client.search({ scope: testScope("alice"), query: "hello" }),
+				"MIGRATION",
+				"INSTALLATION_INVALID",
+			);
+			expect(error.message).toContain('no "installation" row');
+			expect(error.message).toContain(column.vectorType);
+			expect(fake.getInsertCount()).toBe(0);
+			expect(embedCalls).toEqual([]);
+		}
+	});
+
+	test("a missing memories table is a missing schema", async () => {
+		const fake = createFakeHandle({ metaRows: [], column: null });
+		await expectMnemocyteError(
+			createPostgresClient(createConfig(1536, []), fake.handle).search({
+				scope: testScope("alice"),
+				query: "hello",
+			}),
+			"MIGRATION",
+			"SCHEMA_MISSING",
+		);
+	});
+
+	test("reads back the row another process wrote first", async () => {
+		const fake = createFakeHandle({
+			metaRows: [],
+			concurrentRow: installationMeta(1536, "first-writer"),
+		});
+		await expectMnemocyteError(
+			createPostgresClient(createConfig(1536, []), fake.handle).search({
+				scope: testScope("alice"),
+				query: "hello",
+			}),
+			"CONFIG",
+			"MODEL_MISMATCH",
+		);
+		expect(fake.getMeta()).toEqual(installationMeta(1536, "first-writer"));
 	});
 
 	test("wraps expected query failures in MnemocyteError", async () => {

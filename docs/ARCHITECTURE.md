@@ -1226,7 +1226,8 @@ Dated 2026-10-26 unless noted.
       command prints them as SQL for two custom migrations
       (`drizzle-kit generate --custom`): pgvector before the tables, and
       the `NULLS NOT DISTINCT` partial unique key index plus the
-      `installation` row after them. `nullsNotDistinct` exists only on
+      `installation` row after them (since 1.6 the index alone: the client
+      writes the row, decision 79). `nullsNotDistinct` exists only on
       unique constraints in 0.45.4 and 1.0.0-rc.5, and a constraint cannot
       have the `WHERE "key" IS NOT NULL` that the `ON CONFLICT` arbiter
       needs. Writing those files into drizzle-kit's folder would mean
@@ -1715,14 +1716,38 @@ Dated 2026-10-26 unless noted.
     Found while building: Next.js expands `$VAR` in its env files and
     Node's parser does not, so such a value reaches the CLI as written;
     the CLI guide lists it as a limit.
-79. **The installation's size comes from the column** (2026-11-22, queued
-    as `feat/installation-from-catalog`): the maintainer chose to read the
+79. **The installation's size comes from the column** (2026-11-22, landed
+    with `feat/installation-from-catalog`): the maintainer chose to read the
     embedding size and vector type from the embedding column's type
     modifier when the `mnemocyte_meta` row is missing, as the migration
     runner and `inspectInstallation` already do, and to write the row when
     the model is first recorded. A row is data, not schema, so this keeps
     the rule that the client creates no extensions, tables or indexes, and
-    drizzle-kit installations lose one hand-written step.
+    drizzle-kit installations lose one hand-written step. Details are in
+    [features/postgres.md](./features/postgres.md#installation-metadata).
+    On 2026-11-30 the maintainer took these recommendations:
+    - **`generate --adapter drizzle` stops printing the `INSERT` at once**
+      rather than keeping it for one minor. Only a 1.5 client on tables a
+      1.6 `generate` created needs it, and those tables are new, so no 1.5
+      instance used them before; unlike decision 80, no existing
+      installation loses anything. The one case left, rolling back to 1.5
+      before the app's first add or search, is in the guide with the
+      `INSERT`.
+    - **A column without a type modifier is `"INSTALLATION_INVALID"`.**
+      pgvector cannot build the HNSW index on it ("column does not have
+      dimensions"), so it is no working installation, and taking the
+      embedder's size would record one the column does not enforce.
+    - **`check` reports a missing row as a note** (`INSTALLATION_ROW_MISSING`
+      moves from the problems to the notes), since a problem is what makes
+      the app throw. A missing row over a column without a size is the new
+      problem `EMBEDDING_COLUMN_INVALID`. With the row missing, `check`
+      reads the stored models and judges them as the client will.
+    - libSQL does the same from the column's declared `F32_BLOB(n)`, though
+      there the row is only missing when someone deleted it.
+    - `summarizeInstallation`, which compares two connections for the CLI's
+      stores without transactions, reads a missing row like an unrecorded
+      model, so an app writing it between the two reads is not taken for
+      another database.
 80. **The key index becomes an expression index** (2026-11-22, queued as
     `feat/scope-key-expression-index`): the maintainer chose
     `(namespace, entity_id, coalesce(agent_id, ''), coalesce(session_id,

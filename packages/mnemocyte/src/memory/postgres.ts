@@ -32,13 +32,16 @@ import {
 	vectorSearch as vectorSearchQuery,
 } from "../db/queries/memories.js";
 import {
+	type EmbeddingColumn,
+	getEmbeddingColumn,
 	getInstallationMeta,
 	getInstallationVectorType,
 	getPgvectorVersion,
 	getStoredEmbeddingModels,
+	insertInstallationMeta,
 	recordInstallationEmbeddingModel,
 } from "../db/queries/meta.js";
-import type { MemoryRow, VectorType } from "../db/rows.js";
+import type { MemoryRow, MetaRow, VectorType } from "../db/rows.js";
 import { postgresTables } from "../db/tables.js";
 import {
 	readInstalledTextSearchConfig,
@@ -156,14 +159,51 @@ function missingSchemaError(
 }
 
 /**
- * `migrate()` writes the row only when it creates the schema, so it is not
- * the fix for a deleted one.
+ * Without an `installation` row, the size and type come from the embedding
+ * column, which must be `vector(n)` or `halfvec(n)`.
  */
-function missingInstallationRowError(): MnemocyteError {
+function columnInstallation(column: EmbeddingColumn): {
+	dimensions: number;
+	vectorType: VectorType;
+} {
+	if (!VECTOR_TYPES.has(column.vectorType)) {
+		throw new MnemocyteError({
+			message: `mnemocyte_meta has no "installation" row, and mnemocyte_memories.embedding is ${column.vectorType}, not vector or halfvec, so the embedder cannot be checked against this database: ${INSTALLATION_GUIDE_URL}`,
+			code: "MIGRATION",
+			reason: "INSTALLATION_INVALID",
+		});
+	}
+	if (column.dimensions < 1) {
+		throw new MnemocyteError({
+			message: `mnemocyte_meta has no "installation" row, and mnemocyte_memories.embedding is declared as ${column.vectorType} without a size, so the embedder cannot be checked against this database. Declare it as ${column.vectorType}(n), which its HNSW index needs too: ${INSTALLATION_GUIDE_URL}`,
+			code: "MIGRATION",
+			reason: "INSTALLATION_INVALID",
+		});
+	}
+	// Checked against VECTOR_TYPES above.
+	return {
+		dimensions: column.dimensions,
+		vectorType: column.vectorType as VectorType,
+	};
+}
+
+function dimensionsMismatchError(
+	installed: number,
+	embedder: Embedder,
+): MnemocyteError {
 	return new MnemocyteError({
-		message: `mnemocyte_meta has no "installation" row, so the embedder cannot be checked against this database. migrate() writes the row only when it creates the schema and does not restore a deleted one; insert it again as shown in ${INSTALLATION_GUIDE_URL}`,
+		message: `embedder.dimensions (${embedder.dimensions}) does not match this installation's ${installed}-dimension embedding column. Configure an embedder that returns ${installed} dimensions (many embedding models take a dimensions option), or install Mnemocyte in a fresh database for ${embedder.dimensions}-dimension embeddings; migrate() does not change the dimension of an existing installation.`,
+		code: "CONFIG",
+		reason: "DIMENSIONS_MISMATCH",
+	});
+}
+
+function mixedModelsError(): MnemocyteError {
+	return new MnemocyteError({
+		message:
+			"mnemocyte_meta.embedding_model is unset, but stored memories contain multiple embedding_model values. Re-embed or remove the mixed historical rows, then explicitly record the installation model before using embedding-dependent operations.",
 		code: "MIGRATION",
-		reason: "INSTALLATION_INVALID",
+		reason: "MIXED_MODELS",
 	});
 }
 
@@ -250,12 +290,7 @@ function toMemoryRow(memory: StoredMemory): NewMemoryRow {
 	};
 }
 
-function assertVectorType(value: string | null): VectorType {
-	// `getInstallationVectorType` returns null when the row is missing; the
-	// column itself is NOT NULL.
-	if (value === null) {
-		throw missingInstallationRowError();
-	}
+function assertVectorType(value: string): VectorType {
 	if (!VECTOR_TYPES.has(value)) {
 		throw new MnemocyteError({
 			message: `mnemocyte_meta.vector_type is ${JSON.stringify(value)}; it must be "vector" or "halfvec".`,
@@ -328,11 +363,19 @@ export function createPostgresStore(
 		return check;
 	}
 
-	/** The installation's vector column type, read once from `mnemocyte_meta`. */
+	/**
+	 * The installation's vector column type, read once from `mnemocyte_meta`,
+	 * or from the column when the row is missing. It does not write the row:
+	 * only the compatibility check knows the model.
+	 */
 	function getVectorType(): Promise<VectorType> {
 		if (!vectorTypePromise) {
 			vectorTypePromise = getInstallationVectorType(client, tables)
-				.then(assertVectorType)
+				.then(async (value) =>
+					value === null
+						? columnInstallation(await readEmbeddingColumn()).vectorType
+						: assertVectorType(value),
+				)
 				.catch((error: unknown) => {
 					vectorTypePromise = undefined;
 					throw error;
@@ -387,39 +430,84 @@ export function createPostgresStore(
 		return pgvectorCheck;
 	}
 
+	/** The embedding column; a missing memories table is a missing schema. */
+	async function readEmbeddingColumn(): Promise<EmbeddingColumn> {
+		let column: EmbeddingColumn | null;
+		try {
+			column = await getEmbeddingColumn(client, tables);
+		} catch (error) {
+			throw normalize(error);
+		}
+		if (column === null) {
+			throw missingSchema(undefined);
+		}
+		return column;
+	}
+
+	/**
+	 * Write the missing `installation` row from the embedding column, with
+	 * the model the stored memories use, or the embedder's for an empty
+	 * table. Nothing is written when the embedder does not fit the column or
+	 * the stored memories use several models. A row is data, so this creates
+	 * no schema.
+	 */
+	async function writeInstallationRow(embedder: Embedder): Promise<MetaRow> {
+		const { dimensions, vectorType } = columnInstallation(
+			await readEmbeddingColumn(),
+		);
+		if (dimensions !== embedder.dimensions) {
+			throw dimensionsMismatchError(dimensions, embedder);
+		}
+		let row: MetaRow | null;
+		try {
+			const storedModels = await getStoredEmbeddingModels(client, tables);
+			if (storedModels.length > 1) {
+				throw mixedModelsError();
+			}
+			row =
+				(await insertInstallationMeta(client, tables, {
+					dimensions,
+					vectorType,
+					model: storedModels[0] ?? embedder.model,
+				})) ??
+				// Another process wrote it first.
+				(await getInstallationMeta(client, tables));
+		} catch (error) {
+			throw normalize(error);
+		}
+		if (row === null) {
+			throw new MnemocyteError({
+				message:
+					'The "installation" row of mnemocyte_meta could not be written. Verify the installation metadata and retry.',
+				code: "MIGRATION",
+				reason: "INSTALLATION_INVALID",
+			});
+		}
+		return row;
+	}
+
 	async function validateEmbeddingCompatibility(
 		embedder: Embedder,
 	): Promise<void> {
-		let meta: Awaited<ReturnType<typeof getInstallationMeta>>;
+		let found: MetaRow | null;
 		try {
-			meta = await getInstallationMeta(client, tables);
+			found = await getInstallationMeta(client, tables);
 		} catch (error) {
 			// A missing table or column (an older schema) gets the migrate hint.
 			throw normalize(error);
 		}
-		if (!meta) {
-			throw missingInstallationRowError();
-		}
+		const meta = found ?? (await writeInstallationRow(embedder));
 		const vectorType = assertVectorType(meta.vectorType);
 		vectorTypePromise ??= Promise.resolve(vectorType);
 		if (meta.embeddingDimensions !== embedder.dimensions) {
-			throw new MnemocyteError({
-				message: `embedder.dimensions (${embedder.dimensions}) does not match this installation's ${meta.embeddingDimensions}-dimension embedding column. Configure an embedder that returns ${meta.embeddingDimensions} dimensions (many embedding models take a dimensions option), or install Mnemocyte in a fresh database for ${embedder.dimensions}-dimension embeddings; migrate() does not change the dimension of an existing installation.`,
-				code: "CONFIG",
-				reason: "DIMENSIONS_MISMATCH",
-			});
+			throw dimensionsMismatchError(meta.embeddingDimensions, embedder);
 		}
 		let installationModel = meta.embeddingModel;
 		if (installationModel === null) {
 			try {
 				const storedModels = await getStoredEmbeddingModels(client, tables);
 				if (storedModels.length > 1) {
-					throw new MnemocyteError({
-						message:
-							"mnemocyte_meta.embedding_model is unset, but stored memories contain multiple embedding_model values. Re-embed or remove the mixed historical rows, then explicitly record the installation model before using embedding-dependent operations.",
-						code: "MIGRATION",
-						reason: "MIXED_MODELS",
-					});
+					throw mixedModelsError();
 				}
 				const inferredModel = storedModels[0] ?? embedder.model;
 				const recorded = await recordInstallationEmbeddingModel(

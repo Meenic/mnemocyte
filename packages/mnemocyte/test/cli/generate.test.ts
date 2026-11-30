@@ -136,25 +136,18 @@ describe("readDrizzleSchemaShape", () => {
 });
 
 describe("renderDrizzleSetupSql", () => {
-	test("is pgvector, then the key index and the installation row", () => {
-		expect(renderDrizzleSetupSql({ dimensions: 1536 })).toEqual({
+	test("is pgvector, then the key index, with no installation row", () => {
+		expect(renderDrizzleSetupSql({})).toEqual({
 			before: "CREATE EXTENSION IF NOT EXISTS vector;\n",
 			after: `CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;
---> statement-breakpoint
-INSERT INTO "mnemocyte_meta" ("key", "embedding_dimensions", "vector_type") VALUES ('installation', 1536, 'vector');
 `,
 		});
 	});
 
-	test("qualifies the names with a schema and records halfvec", () => {
-		const { after } = renderDrizzleSetupSql({
-			dimensions: 3072,
-			schema: "memory",
-		});
+	test("qualifies the names with a schema", () => {
+		const { after } = renderDrizzleSetupSql({ schema: "memory" });
 		expect(after).toContain('ON "memory"."mnemocyte_memories" USING btree');
-		expect(after).toContain(
-			`INSERT INTO "memory"."mnemocyte_meta" ("key", "embedding_dimensions", "vector_type") VALUES ('installation', 3072, 'halfvec');`,
-		);
+		expect(after).not.toContain("mnemocyte_meta");
 	});
 });
 
@@ -174,7 +167,7 @@ describe("generate --adapter drizzle", () => {
 			renderDrizzleSchema({ dimensions: 1536, version: "1.2.3" }),
 		);
 		expect(io.stdout()).toBe(
-			`Wrote mnemocyte-schema.ts (1536 dimensions, text search configuration english).\n\n${drizzleNextSteps({ file: "./mnemocyte-schema.ts", dimensions: 1536, run: "npx" })}`,
+			`Wrote mnemocyte-schema.ts (1536 dimensions, text search configuration english).\n\n${drizzleNextSteps({ file: "./mnemocyte-schema.ts", run: "npx" })}`,
 		);
 		expect(io.stdout()).toContain(
 			'1. Add "./mnemocyte-schema.ts" to schema in drizzle.config.ts.',
@@ -407,7 +400,7 @@ describe("generate --adapter drizzle", () => {
 		expect(io.stdout()).toBe(
 			renderDrizzleSchema({ dimensions: 3, schema: "memory", version: "1" }),
 		);
-		expect(io.stderr()).toContain('INSERT INTO "memory"."mnemocyte_meta"');
+		expect(io.stderr()).toContain('ON "memory"."mnemocyte_memories"');
 		await expect(readFile(file(), "utf8")).rejects.toThrow();
 	});
 

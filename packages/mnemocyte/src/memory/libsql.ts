@@ -13,14 +13,17 @@ import {
 	deleteLibsqlEventsBatch,
 	deleteLibsqlMemory,
 	deleteLibsqlScope,
+	getLibsqlEmbeddingColumn,
 	getLibsqlMemoriesByIds,
 	getLibsqlMemoryByKey,
 	getLibsqlMeta,
 	getLibsqlStats,
 	getLibsqlStoredModels,
 	insertLibsqlMemories,
+	insertLibsqlMeta,
 	isLibsqlScopeKeyViolation,
 	type LibsqlEventPosition,
+	type LibsqlMeta,
 	type LibsqlPruneFilter,
 	libsqlLexicalSearch,
 	libsqlVectorSearch,
@@ -60,6 +63,7 @@ import {
 const LIBSQL_GUIDE_URL =
 	"https://github.com/Meenic/mnemocyte/blob/main/docs/guide/libsql.md";
 const INSTALL_GUIDE_URL = `${LIBSQL_GUIDE_URL}#install-the-schema`;
+const INSTALLATION_GUIDE_URL = `${LIBSQL_GUIDE_URL}#one-embedding-model-per-database`;
 
 const IMPORTANCE_LEVELS: readonly ImportanceLevel[] = [
 	"low",
@@ -94,11 +98,23 @@ function missingSchemaError(error: unknown): MnemocyteError {
 	});
 }
 
-function missingInstallationRowError(): MnemocyteError {
+function dimensionsMismatchError(
+	installed: number,
+	embedder: Embedder,
+): MnemocyteError {
 	return new MnemocyteError({
-		message: `mnemocyte_meta has no "installation" row, so the embedder cannot be checked against this database. migrate() writes it only when it creates the schema; insert it again as shown in ${LIBSQL_GUIDE_URL}#one-embedding-model-per-database`,
+		message: `embedder.dimensions (${embedder.dimensions}) does not match this installation's ${installed}-dimension embedding column. Configure an embedder that returns ${installed} dimensions, or install Mnemocyte in a fresh database; migrate() does not change the dimension of an existing installation.`,
+		code: "CONFIG",
+		reason: "DIMENSIONS_MISMATCH",
+	});
+}
+
+function mixedModelsError(): MnemocyteError {
+	return new MnemocyteError({
+		message:
+			"mnemocyte_meta.embedding_model is unset, but stored memories contain multiple embedding_model values. Re-embed or remove the mixed rows, then record the installation model before using embedding-dependent operations.",
 		code: "MIGRATION",
-		reason: "INSTALLATION_INVALID",
+		reason: "MIXED_MODELS",
 	});
 }
 
@@ -197,13 +213,56 @@ export function createLibsqlStore(db: LibsqlExecutor): MemoryStore {
 		return check;
 	}
 
+	/**
+	 * Write the missing `installation` row from the embedding column's
+	 * declared size, with the model the stored memories use, or the
+	 * embedder's for an empty table. Nothing is written when the embedder
+	 * does not fit the column or the stored memories use several models.
+	 */
+	async function writeInstallationRow(embedder: Embedder): Promise<LibsqlMeta> {
+		const column = await run(() => getLibsqlEmbeddingColumn(db));
+		if (column === null) {
+			throw missingSchemaError(undefined);
+		}
+		if (column.vectorType !== "F32_BLOB" || column.dimensions < 1) {
+			throw new MnemocyteError({
+				message: `mnemocyte_meta has no "installation" row, and mnemocyte_memories.embedding is declared as ${column.vectorType}${column.dimensions < 1 ? "" : `(${column.dimensions})`}, not F32_BLOB(n), so the embedder cannot be checked against this database: ${INSTALLATION_GUIDE_URL}`,
+				code: "MIGRATION",
+				reason: "INSTALLATION_INVALID",
+			});
+		}
+		if (column.dimensions !== embedder.dimensions) {
+			throw dimensionsMismatchError(column.dimensions, embedder);
+		}
+		const stored = await run(() => getLibsqlStoredModels(db));
+		if (stored.length > 1) {
+			throw mixedModelsError();
+		}
+		await run(() =>
+			insertLibsqlMeta(db, {
+				dimensions: column.dimensions,
+				model: stored[0] ?? embedder.model,
+			}),
+		);
+		// Read back, whether this call or another process wrote it.
+		const meta = await run(() => getLibsqlMeta(db));
+		if (meta === null) {
+			throw new MnemocyteError({
+				message:
+					'The "installation" row of mnemocyte_meta could not be written. Verify the installation row and retry.',
+				code: "MIGRATION",
+				reason: "INSTALLATION_INVALID",
+			});
+		}
+		return meta;
+	}
+
 	async function validateEmbeddingCompatibility(
 		embedder: Embedder,
 	): Promise<void> {
-		const meta = await run(() => getLibsqlMeta(db));
-		if (meta === null) {
-			throw missingInstallationRowError();
-		}
+		const meta =
+			(await run(() => getLibsqlMeta(db))) ??
+			(await writeInstallationRow(embedder));
 		if (meta.vectorType !== "F32_BLOB") {
 			throw new MnemocyteError({
 				message: `mnemocyte_meta.vector_type is ${JSON.stringify(meta.vectorType)}; it must be "F32_BLOB".`,
@@ -212,22 +271,13 @@ export function createLibsqlStore(db: LibsqlExecutor): MemoryStore {
 			});
 		}
 		if (meta.dimensions !== embedder.dimensions) {
-			throw new MnemocyteError({
-				message: `embedder.dimensions (${embedder.dimensions}) does not match this installation's ${meta.dimensions}-dimension embedding column. Configure an embedder that returns ${meta.dimensions} dimensions, or install Mnemocyte in a fresh database; migrate() does not change the dimension of an existing installation.`,
-				code: "CONFIG",
-				reason: "DIMENSIONS_MISMATCH",
-			});
+			throw dimensionsMismatchError(meta.dimensions, embedder);
 		}
 		let model = meta.model;
 		if (model === null) {
 			const stored = await run(() => getLibsqlStoredModels(db));
 			if (stored.length > 1) {
-				throw new MnemocyteError({
-					message:
-						"mnemocyte_meta.embedding_model is unset, but stored memories contain multiple embedding_model values. Re-embed or remove the mixed rows, then record the installation model before using embedding-dependent operations.",
-					code: "MIGRATION",
-					reason: "MIXED_MODELS",
-				});
+				throw mixedModelsError();
 			}
 			const inferred = stored[0] ?? embedder.model;
 			const recorded = await run(() => recordLibsqlModel(db, inferred));

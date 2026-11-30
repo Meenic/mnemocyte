@@ -120,7 +120,10 @@ Tables: `mnemocyte_memories` (a rowid table, `id text PRIMARY KEY`,
 (external content on `rowid`, kept in sync by three triggers),
 `mnemocyte_events` (with `memory_id`, a virtual generated column of
 `json_extract(metadata, '$.memoryId')`, indexed with the timestamp), and
-`mnemocyte_meta` (`vector_type` `F32_BLOB`). The btree indexes match the
+`mnemocyte_meta` (`vector_type` `F32_BLOB`; when its row is missing, the
+store and `inspectLibsqlInstallation` read the size from the column's
+declared type in `pragma_table_info`, and the store writes the row as on
+Postgres, see [postgres.md](./postgres.md#installation-metadata)). The btree indexes match the
 Postgres ones by name and purpose; the FTS5 table takes the place of the
 GIN index on `content_tsv`, and there is no vector index.
 

@@ -218,7 +218,10 @@ whether the app will work.
   compares `summarizeInstallation` of each (migrations and their state,
   pgvector, the embedding column, the installation row's model, the text
   search configuration; stored models are left out, since the app may
-  record one between the reads). It runs before the dry run, `--json`
+  record one between the reads, and a missing row reads like an
+  unrecorded model, since the app's first add may write it between them).
+  An unrecorded model that the app records between the two reads still
+  differs. It runs before the dry run, `--json`
   included; a difference is exit 2 with both summaries and nothing
   changed. After a real run, `confirmSameInstallation` reads both again;
   a difference writes the problem to standard error and the command
@@ -423,11 +426,12 @@ and needs no transaction, so it also works on a `batch`-only executor:
 - when no migration is pending, the text search configuration from
   `content_tsv`'s generated expression (a missing column or an expression
   of another shape makes the migrations `invalid`), the `installation`
-  row, and the stored models when the row records none.
+  row, and the stored models when the row is missing or records no model.
 
 The libSQL one, `inspectLibsqlInstallation`, reads `sqlite_version()`,
-`mnemocyte_migrations`, `mnemocyte_meta` and the FTS5 table's tokenizer,
-without a transaction. Its report has `pgvectorVersion: null` and
+`mnemocyte_migrations`, the embedding column's declared type
+(`F32_BLOB(n)`, from `pragma_table_info`), `mnemocyte_meta` and the FTS5
+table's tokenizer, without a transaction. Its report has `pgvectorVersion: null` and
 `sqliteVersion`, whose presence `evaluateInstallation` takes as libSQL: it
 skips the pgvector problems and the untracked note (libSQL has no
 adoption), links the libSQL guide, and words the tokenizer mismatch for
@@ -444,12 +448,16 @@ default output did not change, and `check --json` always has
 and notes. A problem is what makes the app throw (the maintainer's choice,
 2026-11-14): pgvector missing or older than 0.8.0, no tables, pending
 migrations, an invalid schema, dimensions that differ from the embedder's
-or `--dimensions`, a missing or contradicting installation row, a recorded
-model that differs, a text search configuration that differs from
-`--text-search-config`. For an unrecorded model it follows the client: one
-stored model is what the client would record and then compare; several are
-a problem. Notes pass: an untracked but current schema, and an empty
-installation without a model.
+or `--dimensions`, a contradicting installation row, a missing row over a
+column without a size (`EMBEDDING_COLUMN_INVALID`), a recorded model that
+differs, a text search configuration that differs from
+`--text-search-config`. For an unrecorded model, or a missing row, it
+follows the client: one stored model is what the client would record and
+then compare; several are a problem. Notes pass: an untracked but current
+schema, a missing row over a sized column (`INSTALLATION_ROW_MISSING`,
+which the client writes on its first add or search; a problem before 1.6),
+and an empty installation without a model. A column without a size has no
+dimensions to compare, so it gets no `DIMENSIONS_MISMATCH`.
 
 Exit 1 on a problem. A report that cannot be read (no connection) is exit
 2, so CI can tell "wrong" from "could not look".
@@ -532,8 +540,10 @@ without changing what the bare command means.
 - **What drizzle-kit cannot write.** `renderDrizzleSetupSql` returns the
   SQL for two custom migrations: `CREATE EXTENSION IF NOT EXISTS vector`
   before the tables, then `mnemocyte_memories_scope_key_idx` (partial and
-  `NULLS NOT DISTINCT`, which drizzle-orm has only on unique constraints)
-  and the `installation` row, with schema-qualified names.
+  `NULLS NOT DISTINCT`, which drizzle-orm has only on unique constraints),
+  with schema-qualified names. The `installation` row is not in it: the
+  client writes it from the embedding column on its first add or search
+  (decision 79). Until 1.5 it was an `INSERT` after the index.
 - **Overwrite.** A file that starts with `DRIZZLE_SCHEMA_HEADER` is the
   command's own and may be replaced; any other file is kept (exit 2). An
   identical file prints "is up to date". `readDrizzleSchemaShape` reads

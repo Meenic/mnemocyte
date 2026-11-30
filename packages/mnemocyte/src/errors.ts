@@ -69,8 +69,9 @@ interface MnemocyteErrorReasons {
 	 * - `"SCHEMA_UNRECOGNIZED"`: the tables match no migration, or the
 	 *   applied versions have gaps.
 	 * - `"SCHEMA_NEWER"`: a newer Mnemocyte migrated the database.
-	 * - `"INSTALLATION_INVALID"`: the `mnemocyte_meta` installation row is
-	 *   missing or holds a value Mnemocyte cannot use.
+	 * - `"INSTALLATION_INVALID"`: the `mnemocyte_meta` installation row holds
+	 *   a value Mnemocyte cannot use, or is missing while the embedding
+	 *   column has no size to write it from.
 	 * - `"MIXED_MODELS"`: stored memories hold more than one embedding model.
 	 * - `"PGVECTOR_UNAVAILABLE"`: pgvector is missing, older than 0.8.0, or
 	 *   cannot be created.

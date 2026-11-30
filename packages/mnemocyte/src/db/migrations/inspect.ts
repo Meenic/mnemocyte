@@ -2,11 +2,12 @@ import { isMnemocyteError, MnemocyteError } from "../../errors.js";
 import type { SqlExecutor, SqlQueryOptions } from "../../sql/executor.js";
 import { postgresErrorCode } from "../errors.js";
 import {
+	getEmbeddingColumn,
 	getInstallationMeta,
 	getPgvectorVersion,
 	getStoredEmbeddingModels,
 } from "../queries/meta.js";
-import { DEFAULT_TABLES, type PostgresTables, regclass } from "../tables.js";
+import { DEFAULT_TABLES, type PostgresTables } from "../tables.js";
 import { readInstalledTextSearchConfig } from "../text-search.js";
 import { MIGRATIONS } from "./bundled.js";
 import {
@@ -58,7 +59,10 @@ export interface InstallationReport {
 	 */
 	readonly sqliteVersion?: string;
 	readonly migrations: InstalledMigrations;
-	/** The embedding column, or null without a memories table. */
+	/**
+	 * The embedding column, or null without a memories table. `dimensions`
+	 * is -1 for a column declared without a size.
+	 */
 	readonly column: {
 		readonly dimensions: number;
 		readonly vectorType: string;
@@ -70,8 +74,8 @@ export interface InstallationReport {
 	readonly meta?: InstallationMeta | null;
 	/**
 	 * Up to two distinct embedding models of the stored memories. Read only
-	 * when the installation row records no model, which is when the client
-	 * infers one from them.
+	 * when the installation row is missing or records no model, which is
+	 * when the client infers one from them.
 	 */
 	readonly storedModels?: readonly string[];
 	/**
@@ -83,29 +87,6 @@ export interface InstallationReport {
 
 /** Missing table or column. */
 const MISSING_OBJECT_CODES = new Set(["42P01", "42703"]);
-
-async function readEmbeddingColumn(
-	db: SqlExecutor,
-	tables: PostgresTables,
-	options: SqlQueryOptions,
-): Promise<InstallationReport["column"]> {
-	// pgvector stores the declared size of `vector(n)` and `halfvec(n)` as the
-	// column's type modifier.
-	const rows = await db.query<{ dimensions: number; vectorType: string }>(
-		`SELECT a.atttypmod AS "dimensions", t.typname AS "vectorType"
-		FROM pg_catalog.pg_attribute a
-		JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-		WHERE a.attrelid = ${regclass(tables.memories)}
-			AND a.attname = 'embedding'
-			AND NOT a.attisdropped`,
-		[],
-		options,
-	);
-	const row = rows[0];
-	return row
-		? { dimensions: Number(row.dimensions), vectorType: row.vectorType }
-		: null;
-}
 
 async function readMigrations(
 	db: SqlExecutor,
@@ -160,7 +141,7 @@ export async function inspectPostgresInstallation(
 	const { schema } = tables;
 	try {
 		const pgvectorVersion = await getPgvectorVersion(db);
-		const column = await readEmbeddingColumn(db, tables, options);
+		const column = await getEmbeddingColumn(db, tables, options);
 		const migrations = await readMigrations(db, tables, options);
 		const current =
 			(migrations.state === "tracked" || migrations.state === "untracked") &&
@@ -191,6 +172,9 @@ export async function inspectPostgresInstallation(
 			const current = { textSearchConfig: textSearch.name };
 			const row = await getInstallationMeta(db, tables);
 			if (row === null) {
+				// The client writes the row from the column, with the model the
+				// stored memories use.
+				const storedModels = await getStoredEmbeddingModels(db, tables);
 				return {
 					schema,
 					pgvectorVersion,
@@ -198,6 +182,7 @@ export async function inspectPostgresInstallation(
 					column,
 					...current,
 					meta: null,
+					storedModels,
 				};
 			}
 			const meta: InstallationMeta = {

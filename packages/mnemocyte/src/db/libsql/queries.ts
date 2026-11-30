@@ -1473,6 +1473,54 @@ export async function getLibsqlStoredModels(
 	return rows.map((row) => String(row.model));
 }
 
+const DECLARED_TYPE_PATTERN = /^\s*([A-Za-z0-9_]+)\s*(?:\(\s*(\d+)\s*\))?\s*$/;
+
+/**
+ * The embedding column as its declared type gives it, such as
+ * `F32_BLOB(1536)`, or null without a memories table. `dimensions` is -1
+ * when the type has no size.
+ */
+export async function getLibsqlEmbeddingColumn(
+	db: Pick<LibsqlExecutor, "execute">,
+	signal?: AbortSignal,
+): Promise<{ dimensions: number; vectorType: string } | null> {
+	const rows = await db.execute(
+		{
+			sql: `SELECT type AS "type" FROM pragma_table_info('mnemocyte_memories') WHERE name = 'embedding'`,
+			args: [],
+		},
+		signal,
+	);
+	const row = rows[0];
+	if (row === undefined) {
+		return null;
+	}
+	const declared = String(row.type);
+	const match = DECLARED_TYPE_PATTERN.exec(declared);
+	if (match === null) {
+		return { dimensions: -1, vectorType: declared };
+	}
+	return {
+		dimensions: match[2] === undefined ? -1 : Number(match[2]),
+		vectorType: (match[1] ?? declared).toUpperCase(),
+	};
+}
+
+/**
+ * Write the `installation` row with its model, unless one exists. `false`
+ * when another writer was first.
+ */
+export async function insertLibsqlMeta(
+	db: LibsqlExecutor,
+	row: { readonly dimensions: number; readonly model: string },
+): Promise<boolean> {
+	const rows = await db.execute({
+		sql: `INSERT INTO ${T.meta} (key, embedding_dimensions, embedding_model, vector_type) VALUES ('installation', ?1, ?2, 'F32_BLOB') ON CONFLICT (key) DO NOTHING RETURNING key`,
+		args: [row.dimensions, row.model],
+	});
+	return rows.length > 0;
+}
+
 /** Records the model when none is; `false` when another writer was first. */
 export async function recordLibsqlModel(
 	db: LibsqlExecutor,

@@ -16,14 +16,17 @@ export type CheckProblemCode =
 	| "MIGRATIONS_PENDING"
 	| "DIMENSIONS_MISMATCH"
 	| "DIMENSIONS_FLAG_MISMATCH"
-	| "INSTALLATION_ROW_MISSING"
+	| "EMBEDDING_COLUMN_INVALID"
 	| "INSTALLATION_ROW_MISMATCH"
 	| "MODEL_AMBIGUOUS"
 	| "MODEL_MISMATCH"
 	| "TEXT_SEARCH_CONFIG_MISMATCH";
 
 /** What `check` reports and passes. A minor release may add codes. */
-export type CheckNoteCode = "SCHEMA_UNTRACKED" | "MODEL_NOT_RECORDED";
+export type CheckNoteCode =
+	| "SCHEMA_UNTRACKED"
+	| "INSTALLATION_ROW_MISSING"
+	| "MODEL_NOT_RECORDED";
 
 /** One problem or note: a code to branch on and a message for people. */
 export interface CheckFinding<Code extends string> {
@@ -58,7 +61,10 @@ export interface InstallationJson {
 	 * without a memories table.
 	 */
 	readonly vectorType: string | null;
-	/** `null` when none is recorded or the installation row was not read. */
+	/**
+	 * The recorded model, else the one the stored memories use; `null` when
+	 * there is neither or the installation row was not read.
+	 */
 	readonly model: string | null;
 	/**
 	 * The text search configuration of keyword search; `null` when

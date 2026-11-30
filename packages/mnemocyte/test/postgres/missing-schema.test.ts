@@ -9,8 +9,6 @@ import { expectMnemocyteError } from "../helpers.js";
 
 const INSTALL_GUIDE =
 	"https://github.com/Meenic/mnemocyte/blob/main/docs/guide/postgres.md#install-the-schema";
-const INSTALLATION_GUIDE =
-	"https://github.com/Meenic/mnemocyte/blob/main/docs/guide/postgres.md#one-embedding-model-per-installation";
 
 const scope = { namespace: "setup", entityId: "pglite" };
 
@@ -117,13 +115,14 @@ describe("missing-schema errors on PGlite", { timeout: 30_000 }, () => {
 		expect(embedded).toEqual([]);
 	});
 
-	test("a deleted installation row is not sent to migrate", async () => {
+	test("a deleted installation row is written again from the column", async () => {
 		const client = await emptyDatabase();
 		const { memory, embedded } = setup(client);
 		await migrate({ memory });
+		await memory.add({ scope, content: "Before the delete." });
 		await client.exec("DELETE FROM mnemocyte_meta;");
 
-		// migrate() writes the row only for a fresh install, so it is no fix.
+		// migrate() writes the row only for a fresh install.
 		await expect(migrate({ memory })).resolves.toEqual({
 			applied: [],
 			adopted: [],
@@ -131,26 +130,23 @@ describe("missing-schema errors on PGlite", { timeout: 30_000 }, () => {
 			schemaCreated: false,
 		});
 
-		const error = await expectMnemocyteError(
-			memory.search({ scope, query: "anything" }),
-			"MIGRATION",
-			"INSTALLATION_INVALID",
-		);
-		expect(error.message).toContain('mnemocyte_meta has no "installation" row');
-		expect(error.message).toContain(
-			"migrate() writes the row only when it creates the schema",
-		);
-		expect(error.message.endsWith(INSTALLATION_GUIDE)).toBe(true);
-		expect(error.message).not.toContain(".sql");
-		expect(embedded).toEqual([]);
-
-		// The guide's INSERT restores it; the model is recorded on first use.
-		await client.exec(
-			"INSERT INTO mnemocyte_meta (key, embedding_dimensions, vector_type) VALUES ('installation', 3, 'vector');",
-		);
-		await memory.add({ scope, content: "Restored." });
+		// A new client, as after a restart: the first one cached its check.
+		const restarted = setup(client);
 		await expect(
-			memory.search({ scope, query: "Restored" }),
+			restarted.memory.search({ scope, query: "Before the delete" }),
 		).resolves.toHaveLength(1);
+		const rows = await client.query(
+			"SELECT key, embedding_dimensions, embedding_model, vector_type FROM mnemocyte_meta",
+		);
+		expect(rows.rows).toEqual([
+			{
+				key: "installation",
+				embedding_dimensions: 3,
+				embedding_model: "pglite-hint",
+				vector_type: "vector",
+			},
+		]);
+		expect(embedded).toEqual(["Before the delete."]);
+		expect(restarted.embedded).toEqual(["Before the delete"]);
 	});
 });

@@ -281,32 +281,41 @@ export default defineConfig({
 });
 ```
 
-drizzle-kit cannot write three parts of the schema: the pgvector
-extension, the unique index that makes keyed `add` calls update in place
-(it needs `NULLS NOT DISTINCT`, which drizzle-orm only has on constraints)
-and the row in `mnemocyte_meta` that records the embedding size. They go
-in custom migrations, which `drizzle-kit generate --custom` creates empty
-for you to fill. `generate` prints the steps with the SQL for your setup:
+drizzle-kit cannot write two parts of the schema: the pgvector extension
+and the unique index that makes keyed `add` calls update in place (it
+needs `NULLS NOT DISTINCT`, which drizzle-orm only has on constraints).
+They go in custom migrations, which `drizzle-kit generate --custom`
+creates empty for you to fill. `generate` prints the steps with the SQL
+for your setup:
 
 1. Unless pgvector is enabled already,
    `pnpm exec drizzle-kit generate --custom --name=pgvector`, and put
    `CREATE EXTENSION IF NOT EXISTS vector;` in the new file.
 2. `pnpm exec drizzle-kit generate` for the tables.
 3. `pnpm exec drizzle-kit generate --custom --name=mnemocyte`, and put
-   the SQL `generate` printed in the new file. For 1536 dimensions in
-   `public` it is:
+   the SQL `generate` printed in the new file. For tables in `public` it
+   is:
 
    ```sql
    CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;
-   --> statement-breakpoint
-   INSERT INTO "mnemocyte_meta" ("key", "embedding_dimensions", "vector_type") VALUES ('installation', 1536, 'vector');
    ```
 
 4. `pnpm exec drizzle-kit migrate`, then `pnpm exec mnemocyte check`.
 
 `check` says the migrations are "not recorded". That is expected:
 drizzle-kit keeps its own history, so Mnemocyte's `mnemocyte_migrations`
-table does not exist.
+table does not exist. It also notes that `mnemocyte_meta` has no
+`installation` row yet: your app's first `add` or `search` writes it,
+with the size from the embedding column and your embedder's model.
+
+Before 1.6, step 3 also inserted that row. A 1.5 client throws
+`"INSTALLATION_INVALID"` without it, so if you might roll back to 1.5
+before the app's first `add` or `search`, add the row yourself, with your
+embedding size and `halfvec` above 2,000 dimensions:
+
+```sql
+INSERT INTO "mnemocyte_meta" ("key", "embedding_dimensions", "vector_type") VALUES ('installation', 1536, 'vector');
+```
 
 From then on, drizzle-kit manages these tables:
 
@@ -625,17 +634,15 @@ configured embedder against it, before calling the embedder:
   call.
 - If stored rows hold more than one model, the model stays unrecorded and
   these calls throw `"MIGRATION"` with reason `"MIXED_MODELS"`.
-- If the `installation` row is missing, these calls throw `"MIGRATION"`
-  with reason `"INSTALLATION_INVALID"`. `migrate` writes the row only when
-  it creates the schema and does not restore a deleted one. Insert it again
-  with the installation's dimensions and vector type (`halfvec` above 2,000
-  dimensions); the model is recorded on the next such call, as for an
-  empty installation:
-
-  ```sql
-  INSERT INTO mnemocyte_meta (key, embedding_dimensions, vector_type)
-  VALUES ('installation', 1536, 'vector');
-  ```
+- If the `installation` row is missing (a drizzle-kit setup, or a deleted
+  row), the first such call writes it: the size and vector type from the
+  embedding column's `vector(n)` or `halfvec(n)` type, and the model the
+  stored memories use, or the embedder's when there are none. Nothing is
+  written when the embedder's size differs from the column's or the stored
+  rows hold several models; those calls throw as above. The app's database
+  role needs `INSERT` on `mnemocyte_meta` for this. A column declared
+  without a size, or of another type, throws `"MIGRATION"` with reason
+  `"INSTALLATION_INVALID"`.
 
 `get`, `list`, `delete`, `deleteScope`, `prune`, `listAuditLog`, `stats`
 and updates that leave the content alone skip the check, so cleanup works

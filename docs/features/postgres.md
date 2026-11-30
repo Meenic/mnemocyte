@@ -632,10 +632,21 @@ content, the store reads
 it and:
 
 - rejects with `"MIGRATION"` when the table or a column is missing (the
-  migrate hint under [Errors](#errors)), when the row is missing, or when
-  `vector_type` is not `vector` or `halfvec`. The missing-row message does
-  not suggest `migrate`, which writes the row only on a fresh install; it
-  links the guide's section with the `INSERT` that restores it;
+  migrate hint under [Errors](#errors)), or when `vector_type` is not
+  `vector` or `halfvec`;
+- when the row is missing (drizzle-kit installations, a deleted row), reads
+  the embedding column's size and type from the catalog
+  (`pg_attribute.atttypmod`, which pgvector sets to `n` for `vector(n)` and
+  `halfvec(n)`, and `pg_type.typname`), as `inspectInstallation` and the
+  runner do, and writes the row with one `INSERT … ON CONFLICT (key) DO
+  NOTHING RETURNING`, rereading it when another process was first. The row
+  carries the model it would otherwise record (below), so it is written
+  only after the size check and the mixed-models check pass. A column
+  without a size (`atttypmod` -1) or of another type rejects with
+  `"MIGRATION"` / `"INSTALLATION_INVALID"`; such a column cannot hold the
+  HNSW index anyway (pgvector: "column does not have dimensions"). A row is
+  data, so the client still creates no schema (decision 79). The
+  statement runs before the embedder is called, in no transaction;
 - rejects with `"CONFIG"` when `embedder.dimensions` differs;
 - when `embedding_model` is null, records the single model found in stored
   rows, or the configured model for an empty table, with a conditional
@@ -647,7 +658,10 @@ A successful check is cached per store and per `(dimensions, model)`, so one
 store value shared by clients with different embedders checks each of them.
 A failed check is not cached. `vector_type` is cached with it and decides the
 cast on every vector parameter (`$n::vector` or `$n::halfvec`); it is checked
-against the two allowed values before it is put into SQL. `get`,
+against the two allowed values before it is put into SQL. `insert` and
+`update` read it without the check when it is not cached yet; without a row
+they take it from the column and write nothing, since only the check knows
+the model. `get`,
 `list`, `delete`, `deleteScope`, `prune`, `listAuditLog`, `stats` and
 updates that leave the content alone skip the check, so cleanup
 works on an incompatible installation.

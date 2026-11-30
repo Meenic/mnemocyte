@@ -125,6 +125,34 @@ async function installWithMigrate(db: PGlite, variant: Variant) {
 }
 
 /**
+ * The compatibility check of a client's first add or search, which writes a
+ * missing `installation` row and records the model on both installs.
+ */
+async function firstUse(db: PGlite, variant: Variant): Promise<void> {
+	const memory = createMemory({
+		store: postgresStore({
+			client: db,
+			...(variant.schema === undefined ? {} : { schemaName: variant.schema }),
+		}),
+		embedder: {
+			model: embedder.model,
+			dimensions: variant.dimensions,
+			async embed(texts) {
+				return texts.map(() =>
+					Array.from({ length: variant.dimensions }, (_value, index) =>
+						index === 0 ? 1 : 0,
+					),
+				);
+			},
+		},
+	});
+	await memory.search({
+		scope: { namespace: "drizzle", entityId: "u" },
+		query: "first",
+	});
+}
+
+/**
  * The catalog of the Mnemocyte tables in `schema`, without the tracking
  * table, which drizzle-kit does not create: columns in order, defaults and
  * generated expressions, constraints, indexes and the installation row.
@@ -204,8 +232,13 @@ describe("generate --adapter drizzle through drizzle-kit (PGlite)", () => {
 			await installWithDrizzleKit(kit, variant);
 			await installWithMigrate(fresh, variant);
 			const schema = variant.schema ?? "public";
+			// drizzle-kit writes no installation row; the client writes it.
+			expect((await readCatalog(kit, schema)).meta).toEqual([]);
+			await firstUse(kit, variant);
+			await firstUse(fresh, variant);
 			const expected = await readCatalog(fresh, schema);
 			expect(expected.columns).toHaveLength(37);
+			expect(expected.meta).toHaveLength(1);
 			expect(await readCatalog(kit, schema)).toEqual(expected);
 		});
 	}
@@ -219,9 +252,10 @@ describe("generate --adapter drizzle through drizzle-kit (PGlite)", () => {
 		expect(report.migrations.state).toBe("untracked");
 		const verdict = evaluateInstallation(report, { dimensions: 3 });
 		expect(verdict.problems).toEqual([]);
-		expect(verdict.notes.map((note) => note.code)).toContain(
+		expect(verdict.notes.map((note) => note.code)).toEqual([
 			"SCHEMA_UNTRACKED",
-		);
+			"INSTALLATION_ROW_MISSING",
+		]);
 	});
 
 	test("the client works on it, keyed writes included", async () => {
@@ -272,6 +306,8 @@ describe("generate --adapter drizzle through drizzle-kit (PGlite)", () => {
 
 			const fresh = await createDb();
 			await installWithMigrate(fresh, after);
+			await firstUse(kit, after);
+			await firstUse(fresh, after);
 			const name = schema ?? "public";
 			expect(await readCatalog(kit, name)).toEqual(
 				await readCatalog(fresh, name),

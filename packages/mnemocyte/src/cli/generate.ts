@@ -34,7 +34,6 @@ function indent(sql: string): string {
  */
 export function drizzleNextSteps(input: {
 	readonly file: string;
-	readonly dimensions: number;
 	readonly schema?: string | null;
 	readonly run: string;
 }): string {
@@ -170,7 +169,6 @@ export async function generateCommand(
 	const run = await projectRunner(io.cwd);
 	const firstSteps = drizzleNextSteps({
 		file: configPath(io.cwd, path),
-		dimensions,
 		schema: schema ?? null,
 		run,
 	});

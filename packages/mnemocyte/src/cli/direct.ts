@@ -241,7 +241,8 @@ export async function openDirectTarget(
 /**
  * The facts of a report two connections to one database must agree on, as
  * one line for messages. Stored models are left out: the app may record
- * one between the two reads.
+ * one between the two reads. A missing installation row reads like an
+ * unrecorded model, since the app's first add writes it the same way.
  */
 export function summarizeInstallation(
 	report: InstallationReport | null,
@@ -278,10 +279,8 @@ export function summarizeInstallation(
 	if (report.column !== null) {
 		parts.push(`${report.column.vectorType}(${report.column.dimensions})`);
 	}
-	if (report.meta === null) {
-		parts.push("no installation row");
-	} else if (report.meta !== undefined) {
-		parts.push(`model ${report.meta.model ?? "not recorded"}`);
+	if (report.meta !== undefined) {
+		parts.push(`model ${report.meta?.model ?? "not recorded"}`);
 	}
 	if (report.textSearchConfig !== undefined) {
 		parts.push(`text search ${report.textSearchConfig}`);

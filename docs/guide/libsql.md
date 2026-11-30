@@ -166,13 +166,10 @@ read, which Turso's plans meter.
 
 The `mnemocyte_meta` row records the embedding dimensions and, after the
 first write, the model. A client with another model or size throws
-`"CONFIG"`, as on Postgres. If the row was deleted, put it back with the
-dimensions you installed:
-
-```sql
-INSERT INTO mnemocyte_meta (key, embedding_dimensions, vector_type)
-VALUES ('installation', 1536, 'F32_BLOB');
-```
+`"CONFIG"`, as on Postgres. If the row was deleted, the next client's first
+`add` or `search` writes it again: the size from the embedding column's
+`F32_BLOB(n)` type, the model from the stored memories (or the embedder's
+when there are none).
 
 ## Writes
 

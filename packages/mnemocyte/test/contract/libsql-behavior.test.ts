@@ -409,3 +409,57 @@ describe("libSQL store", () => {
 		});
 	});
 });
+
+describe("libSQL installation row", () => {
+	test("a deleted row is written again from F32_BLOB(n)", async () => {
+		const { database, memory, scope } = await installed();
+		await memory.add({ scope, content: "Drinks tea." });
+		await database.client.execute("DELETE FROM mnemocyte_meta");
+
+		// A new client, as after a restart: the first one cached its check.
+		const restarted = createMemory({ store: database.client, embedder });
+		const report =
+			await readMemoryClientInternals(restarted).store.inspectInstallation();
+		expect(report).toMatchObject({
+			column: { dimensions: 3, vectorType: "F32_BLOB" },
+			meta: null,
+			storedModels: ["libsql-behavior"],
+		});
+
+		await expect(
+			restarted.search({ scope, query: "tea" }),
+		).resolves.toHaveLength(1);
+		const rows = await database.client.execute(
+			"SELECT key, embedding_dimensions, embedding_model, vector_type FROM mnemocyte_meta",
+		);
+		expect(rows.rows.map((row) => ({ ...row }))).toEqual([
+			{
+				key: "installation",
+				embedding_dimensions: 3,
+				embedding_model: "libsql-behavior",
+				vector_type: "F32_BLOB",
+			},
+		]);
+	});
+
+	test("writes no row for an embedder of another size", async () => {
+		const { database } = await installed();
+		await database.client.execute("DELETE FROM mnemocyte_meta");
+		const wider = createMemory({
+			store: database.client,
+			embedder: { ...embedder, dimensions: 4 },
+		});
+		await expectMnemocyteError(
+			wider.search({
+				scope: { namespace: "ns", entityId: "alice" },
+				query: "tea",
+			}),
+			"CONFIG",
+			"DIMENSIONS_MISMATCH",
+		);
+		const rows = await database.client.execute(
+			"SELECT key FROM mnemocyte_meta",
+		);
+		expect(rows.rows).toHaveLength(0);
+	});
+});

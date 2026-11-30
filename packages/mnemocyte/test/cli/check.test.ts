@@ -4,6 +4,7 @@ import {
 	evaluateInstallation,
 	installationJson,
 } from "../../src/cli/check.js";
+import { summarizeInstallation } from "../../src/cli/direct.js";
 import type { InstallationReport } from "../../src/db/migrations/inspect.js";
 
 const ALL = [
@@ -193,10 +194,100 @@ describe("evaluateInstallation", () => {
 		]);
 	});
 
-	test("a missing or inconsistent installation row is a problem", () => {
+	test("a missing installation row passes with a note when the column has a size", () => {
+		const missing = { ...HEALTHY, meta: null, storedModels: [] };
+		expect(evaluateInstallation(missing, APP)).toEqual({
+			problems: [],
+			notes: [
+				{
+					code: "INSTALLATION_ROW_MISSING",
+					message:
+						'mnemocyte_meta has no "installation" row yet; the first add or search writes it from the embedding column (vector(1536)).',
+				},
+			],
+		});
+		// The row is written with the stored memories' model, so it is compared.
 		expect(
-			evaluateInstallation({ ...HEALTHY, meta: null }, APP).problems,
-		).toEqual([finding("INSTALLATION_ROW_MISSING", 'no "installation" row')]);
+			evaluateInstallation({ ...missing, storedModels: ["voyage-4"] }, APP)
+				.problems,
+		).toEqual([finding("MODEL_MISMATCH", 'embedding model is "voyage-4"')]);
+		expect(
+			evaluateInstallation(
+				{ ...missing, storedModels: ["voyage-4", "other"] },
+				APP,
+			).problems,
+		).toEqual([finding("MODEL_AMBIGUOUS", "the stored memories use several")]);
+		expect(
+			evaluateInstallation(
+				{ ...missing, storedModels: ["text-embedding-3-small"] },
+				APP,
+			).problems,
+		).toEqual([]);
+	});
+
+	test("a missing row over a column without a usable size is a problem", () => {
+		const noSize = evaluateInstallation(
+			{
+				...HEALTHY,
+				column: { dimensions: -1, vectorType: "vector" },
+				meta: null,
+				storedModels: [],
+			},
+			APP,
+		);
+		// No DIMENSIONS_MISMATCH against -1.
+		expect(noSize).toEqual({
+			problems: [
+				finding(
+					"EMBEDDING_COLUMN_INVALID",
+					"the embedding column is vector, not vector(n) or halfvec(n)",
+				),
+			],
+			notes: [],
+		});
+		expect(
+			evaluateInstallation(
+				{
+					...HEALTHY,
+					column: { dimensions: -1, vectorType: "bytea" },
+					meta: null,
+					storedModels: [],
+				},
+				APP,
+			).problems.map((problem) => problem.code),
+		).toEqual(["EMBEDDING_COLUMN_INVALID"]);
+		// With the row there, the client does not read the column's size.
+		expect(
+			evaluateInstallation(
+				{ ...HEALTHY, column: { dimensions: 1536, vectorType: "vector" } },
+				APP,
+			).problems,
+		).toEqual([]);
+	});
+
+	test("libSQL takes the size from F32_BLOB(n)", () => {
+		const libsql: InstallationReport = {
+			schema: null,
+			pgvectorVersion: null,
+			sqliteVersion: "3.45.1",
+			migrations: { state: "tracked", applied: ["0000_initial"], pending: [] },
+			column: { dimensions: 1536, vectorType: "F32_BLOB" },
+			meta: null,
+			storedModels: [],
+			textSearchConfig: "porter",
+		};
+		expect(evaluateInstallation(libsql, APP).notes).toEqual([
+			finding("INSTALLATION_ROW_MISSING", "(F32_BLOB(1536))"),
+		]);
+		expect(
+			evaluateInstallation(
+				{ ...libsql, column: { dimensions: -1, vectorType: "BLOB" } },
+				APP,
+			).problems,
+		).toEqual([finding("EMBEDDING_COLUMN_INVALID", "not F32_BLOB(n)")]);
+	});
+
+	test("an inconsistent installation row is a problem", () => {
 		expect(
 			evaluateInstallation(
 				{
@@ -353,5 +444,24 @@ describe("installationJson", () => {
 				storedModels: [],
 			}).model,
 		).toBeNull();
+		// A missing row is written with the stored memories' model.
+		expect(
+			installationJson({ ...HEALTHY, meta: null, storedModels: ["voyage-4"] })
+				.model,
+		).toBe("voyage-4");
+		expect(
+			describeInstallation({ ...HEALTHY, meta: null, storedModels: [] }),
+		).toContain("model       not recorded yet");
+	});
+});
+
+describe("summarizeInstallation", () => {
+	test("reads a missing row like an unrecorded model", () => {
+		const unrecorded = summarizeInstallation({
+			...HEALTHY,
+			meta: { dimensions: 1536, model: null, vectorType: "vector" },
+		});
+		expect(unrecorded).toContain("model not recorded");
+		expect(summarizeInstallation({ ...HEALTHY, meta: null })).toBe(unrecorded);
 	});
 });

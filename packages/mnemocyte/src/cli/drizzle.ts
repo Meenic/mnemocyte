@@ -1,5 +1,5 @@
 import { vectorTypeFor } from "../db/migrations/runner.js";
-import { quoteIdentifier, sqlStringLiteral } from "../db/tables.js";
+import { quoteIdentifier } from "../db/tables.js";
 import {
 	contentTsvExpression,
 	DEFAULT_TEXT_SEARCH_CONFIG,
@@ -29,7 +29,7 @@ export interface DrizzleSchemaInput {
 export interface DrizzleSetupSql {
 	/** Before the tables: pgvector, whose types the tables use. */
 	readonly before: string;
-	/** After the tables: the key index and the installation row. */
+	/** After the tables: the key index. */
 	readonly after: string;
 }
 
@@ -82,11 +82,12 @@ function importStatement(names: readonly string[], from: string): string {
 /**
  * The Mnemocyte tables as a Drizzle schema module (drizzle-orm 0.45), for an
  * app whose migrations drizzle-kit owns. It is text: nothing here imports
- * drizzle-orm. Three parts of the schema are left to
+ * drizzle-orm. Two parts of the schema are left to
  * {@link renderDrizzleSetupSql}, because drizzle-kit cannot write them:
- * the pgvector extension, the `NULLS NOT DISTINCT` unique index (drizzle-orm
- * has `nullsNotDistinct` only on unique constraints, which cannot be
- * partial) and the `installation` row.
+ * the pgvector extension and the `NULLS NOT DISTINCT` unique index
+ * (drizzle-orm has `nullsNotDistinct` only on unique constraints, which
+ * cannot be partial). The client writes the `installation` row from the
+ * embedding column on its first add or search.
  */
 export function renderDrizzleSchema(input: DrizzleSchemaInput): string {
 	const { dimensions, version } = input;
@@ -115,12 +116,11 @@ export function renderDrizzleSchema(input: DrizzleSchemaInput): string {
 // ${JSON.stringify(textSearchConfig)}, tables in ${where}. Run the command again rather than
 // editing this file.
 //
-// drizzle-kit cannot write three parts of the schema; the command prints
+// drizzle-kit cannot write two parts of the schema; the command prints
 // them as SQL for custom migrations (drizzle-kit generate --custom):
 // - CREATE EXTENSION vector, before these tables;
 // - the unique index mnemocyte_memories_scope_key_idx, which needs
-//   NULLS NOT DISTINCT;
-// - the "installation" row of mnemocyte_meta.
+//   NULLS NOT DISTINCT.
 // drizzle-kit push would drop that index: use generate and migrate.
 // https://github.com/Meenic/mnemocyte/blob/main/docs/guide/postgres.md#manage-the-tables-with-drizzle-kit
 ${importStatement(["sql"], "drizzle-orm")}
@@ -260,23 +260,20 @@ export const mnemocyteMemories = ${table}(
 
 /**
  * The SQL for the two custom migrations next to drizzle-kit's own: pgvector
- * before the tables, then the key index and the `installation` row, as
- * `0000_initial.sql.template` writes them. Names are qualified with
- * `schema` when there is one, since a custom migration runs with the
- * connection's `search_path`.
+ * before the tables, then the key index, as `0000_initial.sql.template`
+ * writes it. Names are qualified with `schema` when there is one, since a
+ * custom migration runs with the connection's `search_path`. The template's
+ * `installation` row is left to the client, which writes it from the
+ * embedding column.
  */
 export function renderDrizzleSetupSql(input: {
-	readonly dimensions: number;
 	readonly schema?: string | null;
 }): DrizzleSetupSql {
 	const schema = input.schema ?? null;
 	const prefix = schema === null ? "" : `${quoteIdentifier(schema)}.`;
-	const vectorType = vectorTypeFor(input.dimensions);
 	return {
 		before: "CREATE EXTENSION IF NOT EXISTS vector;\n",
 		after: `CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON ${prefix}"mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;
---> statement-breakpoint
-INSERT INTO ${prefix}"mnemocyte_meta" ("key", "embedding_dimensions", "vector_type") VALUES ('installation', ${input.dimensions}, ${sqlStringLiteral(vectorType)});
 `,
 	};
 }

@@ -850,12 +850,19 @@ release, since the guide is read from `main`.
   `release:prepare` propose a minor; see
   [DEVELOPMENT.md](./DEVELOPMENT.md#schema-entries). No release of its
   own.
-- [ ] `feat/installation-from-catalog`: read the embedding size from the
+- [x] `feat/installation-from-catalog`: read the embedding size from the
   embedding column's type modifier, as `inspect.ts` and `runner.ts` already
   do, instead of failing with `"INSTALLATION_INVALID"` when the
   `mnemocyte_meta` row is missing. drizzle-kit installations then need
   only the key index and pgvector by hand. Decided (decision 79): the row
   is written when the model is first recorded.
+  Landed: the compatibility check writes the row from `atttypmod` and
+  `typname` with `INSERT … ON CONFLICT (key) DO NOTHING`, after the size
+  and mixed-models checks, with the stored or the embedder's model; libSQL
+  reads `F32_BLOB(n)` from `pragma_table_info`. `generate` no longer
+  prints the `INSERT`, a column without a size is `"INSTALLATION_INVALID"`,
+  and `check` notes a missing row (`EMBEDDING_COLUMN_INVALID` when the
+  column has no size); see decision 79. No migration.
 - [ ] `feat/migrate-sql-plans`: `migrate --dry-run --sql` prints the SQL a
   run would apply to this database, as pg-boss's `plans` does, so teams on
   Prisma Migrate, the Supabase CLI, Flyway, dbmate, Atlas, Knex or

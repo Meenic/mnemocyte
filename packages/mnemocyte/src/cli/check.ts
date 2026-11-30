@@ -22,6 +22,25 @@ function isLibsqlReport(report: InstallationReport): boolean {
 	return report.sqliteVersion !== undefined;
 }
 
+/**
+ * Whether the client can take the installation's size and type from the
+ * column when the row is missing: `vector(n)` or `halfvec(n)` on Postgres,
+ * `F32_BLOB(n)` on libSQL.
+ */
+function columnHasSize(
+	column: NonNullable<InstallationReport["column"]>,
+	libsql: boolean,
+): boolean {
+	const types = libsql ? ["F32_BLOB"] : ["vector", "halfvec"];
+	return column.dimensions > 0 && types.includes(column.vectorType);
+}
+
+function columnText(column: NonNullable<InstallationReport["column"]>): string {
+	return column.dimensions > 0
+		? `${column.vectorType}(${column.dimensions})`
+		: column.vectorType;
+}
+
 /** What the app is configured with, to compare with the installation. */
 export interface ExpectedInstallation {
 	readonly dimensions?: number;
@@ -122,8 +141,10 @@ export function evaluateInstallation(
 			}
 	}
 
+	// A column without a size has no dimensions to compare.
 	if (
 		column !== null &&
+		column.dimensions > 0 &&
 		expected.dimensions !== undefined &&
 		column.dimensions !== expected.dimensions
 	) {
@@ -133,24 +154,29 @@ export function evaluateInstallation(
 		);
 	}
 
-	if (meta === null) {
+	if (meta === null && column !== null && !columnHasSize(column, libsql)) {
 		problem(
-			"INSTALLATION_ROW_MISSING",
-			`mnemocyte_meta has no "installation" row, so the embedder cannot be checked against this database. Insert it again as shown in ${installationGuide}`,
+			"EMBEDDING_COLUMN_INVALID",
+			`mnemocyte_meta has no "installation" row, and the embedding column is ${columnText(column)}, not ${libsql ? "F32_BLOB(n)" : "vector(n) or halfvec(n)"}, so the client cannot take the embedding size from it: ${installationGuide}`,
 		);
 	} else if (meta !== undefined) {
-		if (
+		if (meta === null) {
+			note(
+				"INSTALLATION_ROW_MISSING",
+				`mnemocyte_meta has no "installation" row yet; the first add or search writes it from the embedding column${column === null ? "" : ` (${columnText(column)})`}.`,
+			);
+		} else if (
 			column !== null &&
 			(meta.dimensions !== column.dimensions ||
 				meta.vectorType !== column.vectorType)
 		) {
 			problem(
 				"INSTALLATION_ROW_MISMATCH",
-				`mnemocyte_meta records ${meta.vectorType}(${meta.dimensions}), but the embedding column is ${column.vectorType}(${column.dimensions}). Correct the installation row to match the column.`,
+				`mnemocyte_meta records ${meta.vectorType}(${meta.dimensions}), but the embedding column is ${columnText(column)}. Correct the installation row to match the column.`,
 			);
 		}
 		const stored = report.storedModels ?? [];
-		if (meta.model === null && stored.length > 1) {
+		if ((meta === null || meta.model === null) && stored.length > 1) {
 			problem(
 				"MODEL_AMBIGUOUS",
 				`No embedding model is recorded and the stored memories use several. Repair them as shown in ${installationGuide}`,
@@ -160,10 +186,13 @@ export function evaluateInstallation(
 			// memories use, or its own embedder's on an empty installation.
 			const model = installedModel(report) ?? null;
 			if (model === null) {
-				note(
-					"MODEL_NOT_RECORDED",
-					"No embedding model is recorded yet; the first add or search records the embedder's.",
-				);
+				// A missing row's note already says the first call writes it.
+				if (meta !== null) {
+					note(
+						"MODEL_NOT_RECORDED",
+						"No embedding model is recorded yet; the first add or search records the embedder's.",
+					);
+				}
 			} else if (expected.model !== undefined && model !== expected.model) {
 				problem(
 					"MODEL_MISMATCH",
@@ -192,15 +221,16 @@ export function evaluateInstallation(
 
 /**
  * The embedding model the client compares with: the recorded one, else the
- * first one the stored memories use. `undefined` when the installation row
- * was not read or is missing, `null` when no model is recorded yet.
+ * first one the stored memories use, which the client records (and writes
+ * a missing row with). `undefined` when the installation row was not read,
+ * `null` when no model is recorded yet.
  */
 function installedModel(report: InstallationReport): string | null | undefined {
 	const { meta } = report;
-	if (meta === undefined || meta === null) {
+	if (meta === undefined) {
 		return undefined;
 	}
-	return meta.model ?? report.storedModels?.[0] ?? null;
+	return meta?.model ?? report.storedModels?.[0] ?? null;
 }
 
 /**

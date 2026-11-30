@@ -996,7 +996,7 @@ try {
 | `MIGRATION` | `SCHEMA_MISSING` | Mnemocyte tables or columns are missing or out of date. Run `migrate`. |
 | | `SCHEMA_UNRECOGNIZED` | The tables match no migration, `mnemocyte_migrations` has gaps, or the keyword column was changed by hand. |
 | | `SCHEMA_NEWER` | A newer Mnemocyte migrated the database. |
-| | `INSTALLATION_INVALID` | The `mnemocyte_meta` installation row is missing or holds a value Mnemocyte cannot use. |
+| | `INSTALLATION_INVALID` | The `mnemocyte_meta` installation row holds a value Mnemocyte cannot use, or is missing while the embedding column has no size to write it from. |
 | | `MIXED_MODELS` | Stored memories hold more than one embedding model. |
 | | `PGVECTOR_UNAVAILABLE` | pgvector is missing, older than 0.8.0, or cannot be created. |
 | | `MIGRATION_FAILED` | A migration failed and was rolled back. |

@@ -544,14 +544,22 @@ describe("CLI commands (PGlite)", () => {
 		);
 	});
 
-	test("check fails on a schema migrate refuses and on a missing installation row", async () => {
+	test("check notes a missing installation row and fails on a schema migrate refuses", async () => {
 		await migrateTarget(target(), args({ yes: true }), createTestIo("."));
 		await db.exec("DELETE FROM mnemocyte_meta;");
+		// The client writes the row from the column on its first add or search.
 		const noRow = await check(target());
-		expect(noRow.code).toBe(1);
+		expect(noRow.code).toBe(0);
 		expect(noRow.stdout).toContain(
-			'problem: mnemocyte_meta has no "installation" row',
+			'note: mnemocyte_meta has no "installation" row yet; the first add or search writes it from the embedding column (vector(8)).',
 		);
+		expect(noRow.stdout).toContain("model       not recorded yet");
+		const noRowJson = await check(target(), { json: true });
+		expect(jsonLine(noRowJson.stdout)).toMatchObject({
+			ok: true,
+			problems: [],
+			notes: [expect.objectContaining({ code: "INSTALLATION_ROW_MISSING" })],
+		});
 
 		await db.exec("DROP TABLE mnemocyte_meta;");
 		const dropped = await check(target());

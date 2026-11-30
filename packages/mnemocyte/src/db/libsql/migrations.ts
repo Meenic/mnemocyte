@@ -19,6 +19,7 @@ import type {
 	LibsqlStatement,
 	LibsqlTransactionExecutor,
 } from "./executor.js";
+import { getLibsqlEmbeddingColumn } from "./queries.js";
 import { LIBSQL_TABLES, toNumber } from "./sql.js";
 
 /**
@@ -150,6 +151,9 @@ export function unrecognizedTokenizerError(tokenize: string): MnemocyteError {
 
 interface LibsqlInstallation {
 	readonly migrations: InstalledMigrations;
+	/** The embedding column's declared type, when migrations are recorded. */
+	readonly column: InstallationReport["column"];
+	/** The `installation` row's values, null without one. */
 	readonly dimensions: number | null;
 	readonly vectorType: string | null;
 	readonly model: string | null;
@@ -178,6 +182,7 @@ async function readInstallation(
 			).map((row) => toNumber(row.version))
 		: [];
 	const empty = {
+		column: null,
 		dimensions: null,
 		vectorType: null,
 		model: null,
@@ -221,7 +226,9 @@ async function readInstallation(
 		signal,
 	);
 	const meta = metaRows[0];
+	const column = await getLibsqlEmbeddingColumn(db, signal);
 	return {
+		column,
 		migrations: {
 			state: "tracked",
 			applied: MIGRATION_NAMES.slice(0, versions.length),
@@ -289,13 +296,18 @@ async function plan(
 			dimensions: input.dimensions,
 		};
 	}
+	// The column's declared size, else the row's.
+	const installedDimensions =
+		installation.column !== null && installation.column.dimensions > 0
+			? installation.column.dimensions
+			: installation.dimensions;
 	if (
 		input.dimensions !== undefined &&
-		installation.dimensions !== null &&
-		installation.dimensions !== input.dimensions
+		installedDimensions !== null &&
+		installedDimensions !== input.dimensions
 	) {
 		throw new MnemocyteError({
-			message: `The installation stores ${installation.dimensions}-dimension embeddings; migrate() was called with dimensions ${input.dimensions}.`,
+			message: `The installation stores ${installedDimensions}-dimension embeddings; migrate() was called with dimensions ${input.dimensions}.`,
 			code: "CONFIG",
 			reason: "DIMENSIONS_MISMATCH",
 		});
@@ -449,8 +461,9 @@ export async function inspectLibsqlInstallation(
 		: [];
 	const current = tracked && pending.length === 0;
 	const tokenizer = current ? await readLibsqlTokenizer(db, signal) : undefined;
+	// Read when the client would infer the model: no row, or none recorded.
 	const storedModels =
-		current && installation.metaFound && installation.model === null
+		current && installation.model === null
 			? (
 					await db.execute(
 						statement(
@@ -465,13 +478,7 @@ export async function inspectLibsqlInstallation(
 		pgvectorVersion: null,
 		sqliteVersion: String(versionRows[0]?.version ?? ""),
 		migrations: installation.migrations,
-		column:
-			installation.dimensions === null
-				? null
-				: {
-						dimensions: installation.dimensions,
-						vectorType: installation.vectorType ?? "F32_BLOB",
-					},
+		column: installation.column,
 		...(current
 			? {
 					meta: installation.metaFound

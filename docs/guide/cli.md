@@ -436,8 +436,10 @@ your app throw:
 - the schema is one `migrate` refuses: it matches no migration, the
   recorded versions have gaps, or a newer Mnemocyte migrated the database;
 - the installed dimensions differ from the embedder's (or `--dimensions`);
-- the `installation` row of `mnemocyte_meta` is missing or contradicts the
-  embedding column;
+- the `installation` row of `mnemocyte_meta` contradicts the embedding
+  column, or is missing while the column has no size to write it from (a
+  missing row over a sized column is a `note:`: the first `add` or
+  `search` writes it);
 - the recorded embedding model differs from the embedder's;
 - the keyword search language differs from `--text-search-config`, when
   you pass it.
@@ -506,7 +508,7 @@ Next, with drizzle-kit:
   standard error, and writes nothing. It shows the language of the
   existing file, or `english` with a note when it cannot read it.
 - It prints the SQL drizzle-kit cannot write, for two custom migrations:
-  pgvector, then the key index and the installation row. The whole setup,
+  pgvector, then the key index. The whole setup,
   and what to do after an upgrade, is in the
   [Postgres guide](./postgres.md#manage-the-tables-with-drizzle-kit).
 
@@ -610,14 +612,16 @@ pnpm exec mnemocyte check --json
   | `MIGRATIONS_PENDING` | migrations are pending |
   | `DIMENSIONS_MISMATCH` | the installed dimensions differ from the embedder's or `--dimensions` |
   | `DIMENSIONS_FLAG_MISMATCH` | `--dimensions` differs from the embedder's |
-  | `INSTALLATION_ROW_MISSING` | the `installation` row of `mnemocyte_meta` is missing |
-  | `INSTALLATION_ROW_MISMATCH` | that row contradicts the embedding column |
+  | `EMBEDDING_COLUMN_INVALID` | the `installation` row is missing and the embedding column has no size to write it from |
+  | `INSTALLATION_ROW_MISMATCH` | the `installation` row of `mnemocyte_meta` contradicts the embedding column |
   | `MODEL_AMBIGUOUS` | no model is recorded and the stored memories use several |
   | `MODEL_MISMATCH` | the recorded model differs from the embedder's |
   | `TEXT_SEARCH_CONFIG_MISMATCH` | the keyword search language differs from `--text-search-config` |
 
   The notes are `SCHEMA_UNTRACKED` (a current schema installed without
-  `migrate`) and `MODEL_NOT_RECORDED` (an empty installation).
+  `migrate`), `INSTALLATION_ROW_MISSING` (no `installation` row yet; the
+  first `add` or `search` writes it) and `MODEL_NOT_RECORDED` (an empty
+  installation). Before 1.6, `INSTALLATION_ROW_MISSING` was a problem.
 
 `migrate --dry-run --json` prints the plan, with the same fields as
 [`migrate()`](./postgres.md#what-migrate-does) returns:

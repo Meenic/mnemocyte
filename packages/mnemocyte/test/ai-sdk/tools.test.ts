@@ -93,6 +93,12 @@ describe("memoryTools", () => {
 		for (const memoryTool of Object.values(tools)) {
 			expect(memoryTool.description).toEqual(expect.any(String));
 		}
+		expect(tools.saveMemory.description).toContain(
+			"when they ask you to remember it or state it themselves",
+		);
+		expect(tools.saveMemory.description).toContain(
+			"One fact per call: when a message holds several facts",
+		);
 		const schemas = await Promise.all(
 			Object.values(tools).map(
 				async (memoryTool) =>

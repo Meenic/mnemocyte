@@ -145,7 +145,7 @@ same names, inputs and outputs:
 | Tool | Listed | Does |
 |---|---|---|
 | `searchMemories` | always | Finds memories by `query`, with an optional `limit` (1–20, default 5) and `kinds`. Returns `{ memories }`, best match first, each with `id`, `content`, `kind`, `importance`, `tags`, `createdAt` and `score`. |
-| `saveMemory` | unless `--read-only` | Saves `content` with an optional `kind` and `importance`, with `source: "saveMemory"`. Returns `{ id }`. |
+| `saveMemory` | unless `--read-only` | Saves `content` with an optional `kind` and `importance`, with `source: "saveMemory"`. Returns `{ id }`. Its description asks the model for one fact per call, saved when the user asks it to remember something or states a lasting fact. |
 | `forgetMemory` | with `--allow-forget` | Deletes the memory with that `id`, and duplicates merged into it, for good. Returns `{ forgotten: true, content }` with the deleted memory's content, or `{ forgotten: false, message }` when no memory has that `id`, and then deletes nothing; the message tells the model to search for the id first. Like `delete`, it can remove a memory shared by every agent or session of the entity. |
 
 `forgetMemory` is off unless you pass `--allow-forget`, because a deletion

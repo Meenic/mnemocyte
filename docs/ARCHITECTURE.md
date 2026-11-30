@@ -2557,3 +2557,26 @@ Dated 2026-10-26 unless noted.
       member becomes `{ forgotten: false; message: string }`. Whether the
       model now searches first is not checked live; the unit tests cover
       the output only.
+107. **`saveMemory` saves one fact, when asked or stated** (2026-11-30,
+    landed with `fix/save-memory-one-fact`): in 13 runs of
+    `openai/gpt-6-luna` on `b50cf94`, the model called `saveMemory`
+    unasked in the first turn in 5, storing one sentence with name, city,
+    job and diet. Forgetting the diet then deleted all four facts in 4
+    runs, and in 3 a move left that unkeyed sentence saying Berlin beside
+    extraction's updated `extracted:home_city`. The maintainer took these
+    recommendations:
+    - **One fact per call.** The description says to split a message
+      holding several facts into separate calls, and the `content` field
+      says "One fact". Not enforced: telling facts apart needs a model.
+    - **Save when the user asks or states a fact, never a guess,** rather
+      than only when asked. `@mnemocyte/mcp` has no way to change a
+      tool's description and its clients have no extraction, so "only
+      when asked" would stop all proactive saving there with no way back.
+      AI SDK apps can override the description; the guide shows an
+      "only when asked" one for apps that run extraction, and says the
+      tool is often not needed with it.
+    - **No flag for the save rule.** Nobody has asked for one, and
+      overriding the description covers the AI SDK.
+    - **The same text in both packages,** with a test in each for the
+      key phrases. Whether models now save less or split facts is not
+      checked live.

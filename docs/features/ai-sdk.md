@@ -55,7 +55,8 @@ index signature.
 - `saveMemory` calls `add` with `content`, `kind`, `importance` and a fixed
   `source: "saveMemory"`. No key: a model-chosen key could overwrite a keyed
   memory the app wrote in the same exact scope. Tags, metadata, confidence
-  and expiry stay the app's.
+  and expiry stay the app's. The description asks for one fact per call,
+  saved when the user asks or states it, never a guess (decision 107).
 - `forgetMemory` reads the memory with `get`, then calls `delete` by id
   with `dependents: "delete"`, and returns `{ forgotten: true, content }`
   (decision 105): `delete` returns ids only, and the content lets the

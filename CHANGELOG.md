@@ -12,6 +12,16 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **`saveMemory` asks for one fact per call.** The AI SDK tool's
+  description now tells the model to save when the user asks it to
+  remember something or states a lasting fact, never a guess, and to
+  split a message holding several facts into separate calls, so
+  forgetting one fact no longer removes the others. With extraction
+  (`withMemory`'s `save: { model }`) you often do not need the tool
+  ([the guide](docs/guide/ai-sdk.md#savememory)).
+
 ## [1.5.0] - 2026-11-27
 
 The fifth minor release, for apps on OpenRouter: `openrouterEmbedder`

@@ -818,18 +818,22 @@ release, since the guide is read from `main`.
   `input_type` but keeps the vendor in `model` and sends no other hints,
   so 1.4 installations keep working; the rest waits for 2.0 (below,
   "Later"). Not checked: whether attribution counts on `/embeddings`.
-- [ ] `chore/shared-scope-sql`: one copy of the scope predicates for both
+- [x] `chore/shared-scope-sql`: one copy of the scope predicates for both
   SQL backends. `visibilityConditions`, `selectorConditions` and
-  `exactScopeConditions` in `src/db/queries/memories.ts` and their twins
-  in `src/db/libsql/queries.ts` differ only in the parameter type
-  (`SqlParams` against `LibsqlParams`) and the always-true literal
-  (`TRUE` against `1`), so they move to one module over a small
-  `add(value)` interface both satisfy, with the literal passed in. Also share `driverDetail`
-  (`src/memory/postgres.ts` and `src/memory/libsql.ts`) and the
-  consolidation conflict checks that throw `"CONSOLIDATION_CHANGED"`.
-  Decided (decision 96): the queries themselves stay per dialect. The
-  generated SQL must not change: compare it before and after, and run the
-  contract suite on PGlite and libSQL. No release of its own.
+  `exactScopeConditions` live in `src/db/scope.ts` over a small
+  `add(value)` interface that `SqlParams` and `LibsqlParams` both satisfy,
+  configured per dialect as `postgresScope` and `libsqlScope`: besides the
+  always-true literal (`TRUE` against `1`), the two copies also differed
+  in column quoting (`member.agent_id` against `member."agent_id"`), so
+  the dialect passes in both. `driverDetail` and the consolidation
+  conflict checks that throw `"CONSOLIDATION_CHANGED"` moved to
+  `src/memory/sql-store.ts`; `in-memory.ts` and `client-core.ts` keep
+  their own throws. Decided (decision 96): the queries themselves stay per
+  dialect. A one-off comparison of the old and new predicates over every
+  scope and selector shape (in the PR) and the contract suite on PGlite
+  and libSQL showed the generated SQL did not change;
+  `test/db/scope.test.ts` pins a few outputs per dialect. No release of
+  its own.
 - [ ] `chore/release-schema-notes`: the release text gains a line for each
   schema change: what `drizzle-kit generate` will write after `mnemocyte
   generate`, and whether it rewrites a table or drops a column, because

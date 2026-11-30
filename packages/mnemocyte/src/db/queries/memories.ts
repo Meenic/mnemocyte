@@ -22,6 +22,7 @@ import {
 	toMemoryRow,
 	type VectorType,
 } from "../rows.js";
+import { postgresScope } from "../scope.js";
 import { createSqlParams, type SqlParams, sqlUuidV7 } from "../sql.js";
 import type { PostgresTables } from "../tables.js";
 import { formatVector } from "../vector.js";
@@ -106,76 +107,8 @@ function nullableTimestamp(params: SqlParams, value: Date | null): string {
 		: params.timestamp(value);
 }
 
-function column(table: string | undefined, name: string): string {
-	return table ? `${table}.${name}` : name;
-}
-
-/**
- * Rows visible at a scope: the namespace and entity match, and each optional
- * field either matches or, unless the read is exact for that field, is null
- * (shared). A null field in the scope matches only null rows.
- */
-function visibilityConditions(
-	params: SqlParams,
-	visibility: StoreVisibility,
-	table?: string,
-): string {
-	const { scope } = visibility;
-	const clauses = [
-		`${column(table, "namespace")} = ${params.add(scope.namespace)}`,
-		`${column(table, "entity_id")} = ${params.add(scope.entityId)}`,
-	];
-	for (const [name, value, exact] of [
-		["agent_id", scope.agentId, visibility.exactAgent],
-		["session_id", scope.sessionId, visibility.exactSession],
-	] as const) {
-		const qualified = column(table, name);
-		if (value === null) {
-			clauses.push(`${qualified} IS NULL`);
-		} else if (exact) {
-			clauses.push(`${qualified} = ${params.add(value)}`);
-		} else {
-			clauses.push(
-				`(${qualified} = ${params.add(value)} OR ${qualified} IS NULL)`,
-			);
-		}
-	}
-	return clauses.join(" AND ");
-}
-
-/**
- * Rows a bulk operation selects: each field that is set matches exactly, a
- * missing field matches anything, and a null namespace matches every
- * namespace. Shared by memories and audit events, which have the same scope
- * columns. Returns `TRUE` when nothing restricts.
- */
-export function selectorConditions(
-	params: SqlParams,
-	selector: StoreSelector,
-	table?: string,
-): string {
-	const clauses: string[] = [];
-	for (const [name, value] of [
-		["namespace", selector.namespace],
-		["entity_id", selector.entityId],
-		["agent_id", selector.agentId],
-		["session_id", selector.sessionId],
-	] as const) {
-		if (value !== undefined && value !== null) {
-			clauses.push(`${column(table, name)} = ${params.add(value)}`);
-		}
-	}
-	return clauses.length === 0 ? "TRUE" : clauses.join(" AND ");
-}
-
-/** The exact scope, where keys are unique: null fields match null rows. */
-function exactScopeConditions(params: SqlParams, scope: StoreScope): string {
-	return visibilityConditions(params, {
-		scope,
-		exactAgent: true,
-		exactSession: true,
-	});
-}
+const { visibilityConditions, selectorConditions, exactScopeConditions } =
+	postgresScope;
 
 /**
  * Filters shared by the recall queries, as `AND …` clauses for a table without

@@ -47,6 +47,11 @@ import {
 import { rowToAuditEvent, rowToMemory } from "./postgres-records.js";
 import { createEventId, isUuid } from "./records.js";
 import {
+	driverDetail,
+	survivorChangedError,
+	throwIfConsolidationChanged,
+} from "./sql-store.js";
+import {
 	assertPruneFilterHasSelector,
 	type MemoryStore,
 	type ValidatedPruneFilter,
@@ -55,7 +60,6 @@ import {
 const LIBSQL_GUIDE_URL =
 	"https://github.com/Meenic/mnemocyte/blob/main/docs/guide/libsql.md";
 const INSTALL_GUIDE_URL = `${LIBSQL_GUIDE_URL}#install-the-schema`;
-const MAX_DRIVER_DETAIL_LENGTH = 200;
 
 const IMPORTANCE_LEVELS: readonly ImportanceLevel[] = [
 	"low",
@@ -63,24 +67,6 @@ const IMPORTANCE_LEVELS: readonly ImportanceLevel[] = [
 	"high",
 	"critical",
 ];
-
-/** The driver's message, without libSQL's `CODE: ` prefix. */
-function driverDetail(error: unknown): string | undefined {
-	if (typeof error !== "object" || error === null || !("message" in error)) {
-		return undefined;
-	}
-	const { message } = error;
-	if (typeof message !== "string") {
-		return undefined;
-	}
-	const detail = message.trim().replace(/\s+/g, " ");
-	if (detail === "") {
-		return undefined;
-	}
-	return detail.length > MAX_DRIVER_DETAIL_LENGTH
-		? `${detail.slice(0, MAX_DRIVER_DETAIL_LENGTH)}…`
-		: detail;
-}
 
 /** A missing Mnemocyte table or column: SQLite says `no such …`. */
 function isMissingSchema(error: unknown): boolean {
@@ -511,11 +497,7 @@ export function createLibsqlStore(db: LibsqlExecutor): MemoryStore {
 			return run(async () => {
 				throwIfAborted(input.signal);
 				if (!isUuid(input.survivorId)) {
-					throw new MnemocyteError({
-						message: "Consolidation survivor changed before mutation.",
-						code: "CONFLICT",
-						reason: "CONSOLIDATION_CHANGED",
-					});
+					throw survivorChangedError();
 				}
 				const supersededIds = ids(input.supersededIds);
 				const result = await consolidateLibsqlMemories(
@@ -532,21 +514,7 @@ export function createLibsqlStore(db: LibsqlExecutor): MemoryStore {
 					},
 					input.signal,
 				);
-				if (!result.survivorActive) {
-					throw new MnemocyteError({
-						message: "Consolidation survivor changed before mutation.",
-						code: "CONFLICT",
-						reason: "CONSOLIDATION_CHANGED",
-					});
-				}
-				if (result.hasConflict) {
-					throw new MnemocyteError({
-						message:
-							"Superseded memory already belongs to a different survivor.",
-						code: "CONFLICT",
-						reason: "CONSOLIDATION_CHANGED",
-					});
-				}
+				throwIfConsolidationChanged(result);
 				return { supersededIds: result.supersededIds };
 			});
 		},

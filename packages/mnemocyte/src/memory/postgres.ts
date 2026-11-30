@@ -61,6 +61,7 @@ import { IMPORTANCE_RANK } from "./defaults.js";
 import { hiddenDependentsError, memoryHasDependentsError } from "./deletion.js";
 import { rowToAuditEvent, rowToMemory } from "./postgres-records.js";
 import { createEventId, isUuid, type StoredMemory } from "./records.js";
+import { driverDetail, throwIfConsolidationChanged } from "./sql-store.js";
 import {
 	assertPruneFilterHasSelector,
 	type MemoryStore,
@@ -110,8 +111,6 @@ const POSTGRES_GUIDE_URL =
 	"https://github.com/Meenic/mnemocyte/blob/main/docs/guide/postgres.md";
 const INSTALL_GUIDE_URL = `${POSTGRES_GUIDE_URL}#install-the-schema`;
 const INSTALLATION_GUIDE_URL = `${POSTGRES_GUIDE_URL}#one-embedding-model-per-installation`;
-/** Driver messages are one line; this only guards against a runaway one. */
-const MAX_DRIVER_DETAIL_LENGTH = 200;
 const CONSOLIDATION_SURVIVOR_FOREIGN_KEY =
 	"mnemocyte_memories_superseded_by_mnemocyte_memories_id_fk";
 const VECTOR_TYPES: ReadonlySet<string> = new Set(["vector", "halfvec"]);
@@ -135,24 +134,6 @@ function hasPostgresErrorCode(error: unknown, code: string): boolean {
 
 function hasPostgresConstraintName(error: unknown, name: string): boolean {
 	return postgresConstraintName(error) === name;
-}
-
-/** The driver's own message, such as `relation "…" does not exist`. */
-function driverDetail(error: unknown): string | undefined {
-	if (typeof error !== "object" || error === null || !("message" in error)) {
-		return undefined;
-	}
-	const { message } = error;
-	if (typeof message !== "string") {
-		return undefined;
-	}
-	const detail = message.trim().replace(/\s+/g, " ");
-	if (detail === "") {
-		return undefined;
-	}
-	return detail.length > MAX_DRIVER_DETAIL_LENGTH
-		? `${detail.slice(0, MAX_DRIVER_DETAIL_LENGTH)}…`
-		: detail;
 }
 
 /**
@@ -851,21 +832,7 @@ export function createPostgresStore(
 					},
 					input.signal,
 				);
-				if (!result.survivorActive) {
-					throw new MnemocyteError({
-						message: "Consolidation survivor changed before mutation.",
-						code: "CONFLICT",
-						reason: "CONSOLIDATION_CHANGED",
-					});
-				}
-				if (result.hasConflict) {
-					throw new MnemocyteError({
-						message:
-							"Superseded memory already belongs to a different survivor.",
-						code: "CONFLICT",
-						reason: "CONSOLIDATION_CHANGED",
-					});
-				}
+				throwIfConsolidationChanged(result);
 				return { supersededIds: result.supersededIds };
 			});
 		},

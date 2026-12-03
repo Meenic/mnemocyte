@@ -543,6 +543,12 @@ jobs:
         if: failure()
         run: docker logs neon-proxy
 
+      # The proxy sits on the service network; removing it lets the runner
+      # remove that network at teardown.
+      - name: Remove the Neon proxy
+        if: always()
+        run: docker rm --force neon-proxy
+
   # @mnemocyte/mcp on each supported Node: the built bin loads a TypeScript
   # memory file through type stripping, which changed between them. It
   # builds mnemocyte first and uses its dist/, as an app would. Types, lint

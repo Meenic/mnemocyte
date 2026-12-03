@@ -1117,8 +1117,10 @@ when the release calls it (`workflow_call`). It has these jobs:
   parameter (WebSockets) and never resolves it (checked with DNS lookups
   of it made to fail), so `NEON_FETCH_ENDPOINT` and `NEON_WS_PROXY` point
   at `127.0.0.1:4444` and the runner needs no DNS. The proxy logs are
-  printed when the job fails. The image has one tag, `main`, and no
-  releases, so `ci.yml` pins `main@sha256:cd2ae14e…` (built 2026-03-27
+  printed when the job fails, and a last step always removes the proxy
+  container: left running, it keeps the service network busy and the
+  runner's `docker network rm` warns at teardown. The image has one tag,
+  `main`, and no releases, so `ci.yml` pins `main@sha256:cd2ae14e…` (built 2026-03-27
   from commit `7c86dc3`) and the pin is bumped by hand: compare the digest
   of `main` with the pin, and when it differs, rerun the job on the new
   digest before updating `ci.yml` and this bullet:

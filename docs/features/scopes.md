@@ -115,13 +115,15 @@ RETURNING …
   target names the same expressions and its predicate implies the index's.
   The index stores `coalesce(agent_id, '')`, so two rows with a null
   `agent_id` and the same key collide. An insert without keys has no
-  `ON CONFLICT`, and on a schema before `0005` a keyed one falls back to
-  `0003`'s target ([postgres.md](./postgres.md#migrations)).
+  `ON CONFLICT`, so it also works on a schema before `0005`, where a keyed
+  one fails with `42P10`, reported as `"MIGRATION"`
+  ([postgres.md](./postgres.md#migrations)).
 - `ON CONFLICT DO UPDATE` guarantees an insert or an update for each row even
   under concurrency, so parallel adds with one key end in one row. The
-  integration test runs five at once. While `0003`'s index exists next to
-  `0005`'s, the race fails on the index `ON CONFLICT` does not name
-  (`23505`) and the client retries the insert once
+  integration test runs five at once. On a schema at `0005`, where
+  `0003`'s index still exists next to `0005`'s, the race fails on the index
+  `ON CONFLICT` does not name (`23505`) and the client retries the insert
+  once
   ([postgres.md](./postgres.md#migrations)).
 - One statement may not update the same row twice (a cardinality violation),
   so `assertDistinctKeys` rejects a repeated key in one `addMany` with
@@ -239,7 +241,7 @@ embedding compatibility and embeds the new text first; the patch then goes
 to the store as one `UPDATE … WHERE <visibility> AND id = $ RETURNING …`, so
 the content and its embedding always change together. Tags are normalized as
 on `add`. A new key that collides fails with SQLSTATE `23505` on a scope +
-key index (`0003`'s while both exist, else `0005`'s), mapped to
+key index (`0003`'s on a schema at `0005`, which has both, else `0005`'s), mapped to
 `"CONFLICT"`; the in-memory store checks the same before writing. No visible row: `null`, then
 `"NOT_FOUND"`. The audit event `memory.updated` lists the changed field
 names.

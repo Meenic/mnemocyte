@@ -1765,8 +1765,8 @@ Dated 2026-10-26 unless noted.
     rewrite the table and break clients on the previous version, which
     still insert `NULL`. The old index stays for one minor release, so
     those clients keep their `ON CONFLICT` target during a deploy; a write
-    then maintains two indexes. This does not make `drizzle-kit push`
-    safe: drizzle-orm issue #6386 (open, labeled fixed in beta) reports
+    then maintains two indexes. `0006` drops it in 1.7 (decision 111).
+    This does not make `drizzle-kit push` safe: drizzle-orm issue #6386 (open, labeled fixed in beta) reports
     that push drops and re-creates an index mixing columns and an
     expression on every run, so push waits for drizzle-orm 1.0 (decision
     52). drizzle-kit 1.0 also manages every schema by default, where 0.x
@@ -2750,3 +2750,49 @@ Dated 2026-10-26 unless noted.
       `0004`: 1.54 s (Postgres 18) and 1.62 s (17) for 1,000,000 memories,
       all keyed. No `CONCURRENTLY`: the runner applies each step in one
       transaction.
+111. **Migration 0006 drops the old key index** (2026-12-04, landed with
+    `feat/drop-old-key-index`, as decisions 80 and 110 planned): 1.6.0
+    shipped `0005` on 2026-12-03 and nobody uses Mnemocyte yet. The
+    maintainer took these recommendations:
+    - **It ships in 1.7.0**, with no wait beyond one minor: decision 80
+      asks for one release, not a length of time.
+    - **The drop is a `DO` block**, not a bare `DROP INDEX IF EXISTS`. An
+      unqualified name is looked up along `search_path`, and the runner
+      keeps the connection's path after a `schemaName` schema, so `migrate`
+      on a fresh 1.6 install in `memory` would drop the index of an
+      upgraded installation in `public` and fail its 1.5 clients. The block
+      drops the index only in the schema of the `mnemocyte_memories` table
+      the name resolves to, after `to_regclass` finds it, so a fresh
+      install gets no `IF EXISTS` notice either. drizzle-kit users write
+      the plain statement themselves, qualified with their schema.
+    - **1.7 keeps the `23505` retry and the old name in
+      `isScopeKeyViolation`.** The one-version-older rule (features/postgres.md,
+      "Adding a migration") covers a 1.7 client on a schema at `0005`,
+      which has both indexes until `migrate` runs: without them the race
+      of decision 110 comes back and a key collision on `update` reports
+      `"DB"`. Both do nothing after `0006`; `chore/drop-key-race-retry`
+      removes them a minor later. The `42P10` retry and its target go now:
+      a schema before `0005` is two versions older. Found in the recheck: a
+      keyed `add` there then failed as `"DB"` ("Postgres operation
+      failed."), so `42P10` joined the codes that become `"MIGRATION"`
+      (`SCHEMA_MISSING`, "Run mnemocyte migrate"); Mnemocyte's statements
+      raise it only from an `ON CONFLICT` target.
+    - **`check` reports `0006` pending on a drizzle-kit installation set up
+      before 1.6** until its custom migration drops the old index, as it
+      reported `0005` before `drizzle-kit generate` built that index. The
+      guide and the changelog say so and not to run `migrate` for it.
+    - **No `lock_timeout` in the file.** `DROP INDEX` takes `ACCESS
+      EXCLUSIVE` (Postgres 17 and 18 docs), which blocks reads while it
+      waits for running statements, but the drop itself is quick. A timeout
+      would make `migrate` fail on a busy table and need a retry the runner
+      does not have; the changelog's `### Schema` entry and the guide name
+      the lock and say to run it at a quiet time instead.
+    - **`installedVersion` reads level 6** from `0005`'s index without
+      `0003`'s, so a schema installed untracked from 1.6's
+      `fresh-install.sql` adopts `0006`, which changes nothing there.
+    - **The 1.6.0 schema file is a fixture** like 1.5.0's
+      (`test/contract/drizzle-schema-1.6.0.ts.txt`), written by
+      `generate --adapter drizzle --dimensions 1536` from a build whose
+      `src` has no change since `v1.6.0`. drizzle-kit's `generateMigration`
+      from it to the current file is empty, so `0006`'s `### Schema` entry
+      says `drizzle-kit generate` writes nothing.

@@ -697,8 +697,10 @@ Windows and an immediate exit can cut output short.
   index matches a fresh `simple` install; 1.5.0's schema file
   (`drizzle-schema-1.5.0.ts.txt`, rendered by that release's code) goes to
   the current one as `0005`'s one statement, after which the catalog
-  equals a fresh install plus `0003`'s key index and keyed `add`s update
-  in place; `pushSchema` drops and builds the key index again on every run
+  equals a fresh install plus `0003`'s key index until the custom
+  `DROP INDEX` of `0006`'s changelog entry, and keyed `add`s update in
+  place; 1.6.0's file (`drizzle-schema-1.6.0.ts.txt`) goes to the current
+  one with no statement; `pushSchema` drops and builds the key index again on every run
   (and sets the `text[]` default again, which changes nothing).
 - `test/package/cli.test.ts`: runs `dist/cli.mjs` as a child process in
   temporary projects whose `node_modules` link to this package. One project

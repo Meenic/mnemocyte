@@ -6,8 +6,8 @@ ones between your version and the current one, in order. The full list of change
 [changelog](../../CHANGELOG.md).
 
 After upgrading the package, run `pnpm exec mnemocyte migrate` (or
-`migrate({ memory })`) in every deploy. 0.6, 1.1 and 1.6 change the
-schema; the other releases add no migration. See
+`migrate({ memory })`) in every deploy. 0.6, 1.1, 1.6 and 1.7 change
+the schema; the other releases add no migration. See
 [upgrade an existing installation](./postgres.md#upgrade-an-existing-installation)
 for applying the SQL files with `psql` instead.
 
@@ -349,9 +349,9 @@ setups get one new index from it.
   memories that all have a key, less with fewer keys.
 - **Deploy in either order.** The old key index stays, so 1.5 keeps
   working after the migration. 1.6 keeps working before it: a keyed `add`
-  that finds no new index tries once more the way 1.5 wrote it. A later
-  release drops the old index; upgrade every process to 1.6 or later
-  before that one runs.
+  that finds no new index tries once more the way 1.5 wrote it. 1.7
+  drops the old index; upgrade every process to 1.6 or later before its
+  migration runs ([1.6 → 1.7](#16--17)).
 - **Rolling back to 1.5 on a database 1.6 installed.** A fresh 1.6
   install has only the new key index, and every 1.5 `add` needs the old
   one. Create it before you roll back:
@@ -373,3 +373,28 @@ setups get one new index from it.
 - **`mnemocyte check` passes on a missing `installation` row.**
   `INSTALLATION_ROW_MISSING` moved from the problems to the notes of
   `--json`, and the first `add` or `search` writes the row.
+
+## 1.6 → 1.7
+
+Your code keeps working. The database has one migration, which drops the
+key index 1.5 used.
+
+- **Upgrade every process to 1.6 first.** Migration
+  `0006_drop_old_scope_key_index.sql` drops `mnemocyte_memories_scope_key_idx`,
+  which every 1.5 `add` names, so after it a 1.5 `add` throws `"DB"`,
+  caused by "there is no unique or exclusion constraint matching the ON
+  CONFLICT specification". Coming from 1.5 or earlier, deploy 1.6 and run its
+  migration before you move to 1.7.
+- **Run the migration before you deploy 1.7, or soon after.** The drop
+  is quick, but it takes an `ACCESS EXCLUSIVE` lock: it waits for running
+  queries on `mnemocyte_memories`, and reads and writes that arrive
+  meanwhile wait behind it, so run it at a quiet time if long queries run
+  on that table. 1.6 keeps working after it, and 1.7 before it.
+- **1.7 needs migration 0005.** 1.6 retried a keyed `add` the old way on
+  a database without 0005's index; 1.7 does not, so its keyed `add`s throw
+  `"MIGRATION"` there until `migrate` runs.
+- **drizzle-kit:** `mnemocyte generate --adapter drizzle` writes the same
+  file as 1.6, and `drizzle-kit generate` writes nothing. If you set up
+  drizzle-kit before 1.6, drop the old index in a custom migration of
+  your own (`mnemocyte check` lists 0006 as pending until you do); see
+  [manage the tables with drizzle-kit](./postgres.md#manage-the-tables-with-drizzle-kit).

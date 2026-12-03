@@ -20,7 +20,7 @@ import { expectMnemocyteError } from "../helpers.js";
 import { openPGlite } from "./pglite.js";
 
 const ALL_MIGRATIONS =
-	"0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model, 0003_schema_v2, 0004_audit_memory_id, 0005_scope_key_expression_index";
+	"0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model, 0003_schema_v2, 0004_audit_memory_id, 0005_scope_key_expression_index, 0006_drop_old_scope_key_index";
 
 const embedder: Embedder = {
 	model: "cli-direct",

@@ -191,7 +191,7 @@ describe("Neon HTTP executor", () => {
 				JSON.stringify({
 					message: "duplicate key value violates unique constraint",
 					code: "23505",
-					constraint: "mnemocyte_memories_scope_key_idx",
+					constraint: "mnemocyte_memories_scope_key_expr_idx",
 				}),
 				{ status: 400 },
 			);
@@ -199,7 +199,7 @@ describe("Neon HTTP executor", () => {
 		await expect(executor.query("INSERT …", [])).rejects.toMatchObject({
 			name: "NeonDbError",
 			code: "23505",
-			constraint: "mnemocyte_memories_scope_key_idx",
+			constraint: "mnemocyte_memories_scope_key_expr_idx",
 		});
 	});
 });

@@ -85,7 +85,7 @@ describe("SQL for a named schema", () => {
 	test("only 0000 and 0003 name public, once each, in the self foreign key", () => {
 		expect(
 			MIGRATIONS.map((migration) => migration.sql.split("public").length - 1),
-		).toEqual([1, 0, 0, 1, 0, 0]);
+		).toEqual([1, 0, 0, 1, 0, 0, 0]);
 		for (const migration of MIGRATIONS) {
 			expect(qualifySelfReference(migration.sql, null)).toBe(migration.sql);
 			expect(qualifySelfReference(migration.sql, "memory")).toBe(

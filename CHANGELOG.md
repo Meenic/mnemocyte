@@ -12,6 +12,18 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-03
+
+The sixth minor release, for apps whose tables a migration tool manages:
+migration 0005 swaps the scope key index for one that matches every scope
+(`drizzle-kit generate` writes one `CREATE UNIQUE INDEX`), `mnemocyte
+migrate --dry-run --sql` prints the SQL for Prisma Migrate, the Supabase
+CLI, Flyway and other tools, a missing `installation` row is written for
+you, and `mnemocyte check` reports it as a note. The AI SDK's `saveMemory`
+now asks for one fact per call. Upgrading works in either deploy order:
+1.6 keeps writing before the migration runs, and 1.5 keeps writing after
+it, so replace 1.5 processes soon after.
+
 ### Schema
 
 - **`0005_scope_key_expression_index.sql`: after `mnemocyte generate
@@ -1902,7 +1914,8 @@ coherent surface.
 
 - Initial project setup.
 
-[Unreleased]: https://github.com/Meenic/mnemocyte/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/Meenic/mnemocyte/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/Meenic/mnemocyte/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/Meenic/mnemocyte/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Meenic/mnemocyte/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Meenic/mnemocyte/compare/v1.2.1...v1.3.0

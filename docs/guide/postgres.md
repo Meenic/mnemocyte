@@ -179,9 +179,8 @@ it adopts a schema installed this way.
 ### Apply the SQL with your own migration tool
 
 When another tool runs your migrations (Prisma Migrate, the Supabase CLI,
-Flyway, dbmate, Atlas, Knex, node-pg-migrate), have Mnemocyte print what
-it would apply to your database, and put that in a new migration of your
-tool:
+Flyway, dbmate, Knex, node-pg-migrate), have Mnemocyte print what it would
+apply to your database, and put that in a new migration of your tool:
 
 ```bash
 pnpm exec mnemocyte migrate --dry-run --sql --out mnemocyte.sql
@@ -205,10 +204,8 @@ against a database your tool has brought up to date, such as your
 development database. When nothing is pending, it prints a comment, and
 `--out` writes no file.
 
-Apply it in one transaction. dbmate, Atlas, Knex and node-pg-migrate run
-migrations in a transaction by default; for other tools, check their
-docs. Do
-not add `BEGIN` or `COMMIT`: inside your tool's transaction they would
+Apply it in one transaction, so a failure leaves nothing behind. Do not add
+`BEGIN` or `COMMIT` where your tool already wraps the file: they would
 commit early. With a schema name, the file puts the schema first on
 `search_path` until the transaction ends, and it stops with an error
 before creating any table when it runs outside one.
@@ -218,6 +215,9 @@ it waits for a `migrate` that is running at the same time.
 `CREATE EXTENSION IF NOT EXISTS vector` needs no privilege when pgvector is
 already enabled; otherwise it needs an admin role
 ([enabling pgvector](#enabling-pgvector)). The command is Postgres only.
+
+Each tool's steps, and which of them wrap the file in a transaction, are in
+[Your own migration tool](./migration-tools.md).
 
 ## Keep the tables in their own schema
 

@@ -67,7 +67,8 @@ moves them to Postgres in a few steps.
   with pgvector, through postgres.js, node-postgres, PGlite, Neon's
   serverless driver or Drizzle,
   with the tables in [drizzle-kit](docs/guide/postgres.md#manage-the-tables-with-drizzle-kit)
-  migrations if you like
+  migrations if you like, or in those of
+  [Prisma, Supabase, Flyway and others](docs/guide/migration-tools.md)
 - **[libSQL and Turso](docs/guide/libsql.md)**,
   a local file, Turso Cloud or a libSQL server, through `@libsql/client`
   or Drizzle

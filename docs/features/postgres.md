@@ -525,6 +525,43 @@ loaded backend of `store: client`.
   fresh install, a schema name, untracked and tracked databases and
   compares the catalog with `migrate()`'s, and checks the guard; the
   integration test applies it on Postgres.
+- **Other tools run the printed SQL** (2026-12-04, `docs/migration-tools`;
+  guide: [migration-tools.md](../guide/migration-tools.md)). Each tool
+  applied the files printed for an empty database, a schema name and an
+  upgrade from 1.5, then `check` said 6 of 6, on `pgvector/pgvector:0.8.7-pg18`
+  with a superuser. Whether a tool wraps a file in a transaction came from a
+  file with `CREATE TABLE` then `SELECT 1/0` and a look at what stayed:
+  Flyway 13.13.0, dbmate 2.38.2, Knex 3.3.0, node-pg-migrate 9.0.1 (CLI) and
+  the Supabase CLI 3.5.0 (`db push` to a database URL) roll back whole;
+  Prisma 7.10.1 does not. Prisma's docs and Supabase's are silent; the
+  other four say so.
+  - **Prisma** splits a script into statements and runs each one on its own,
+    unless the script has a `DO $$` block, which goes as one query (a log of
+    the server's statements showed both). So the printed file, which
+    relies on a transaction, needs `BEGIN;` and `COMMIT;` written around it;
+    with them a failed file rolled back in both cases. The alternative,
+    `--transaction` on `migrate --dry-run --sql`, is in the roadmap's
+    "Later".
+  - **Prisma plans to drop the tables** it does not know: `migrate diff`
+    printed four `DROP TABLE`s and `migrate dev` warned about two. External
+    tables (`experimental.externalTables`, `tables.external`; Preview, no
+    version given in its docs) made the diff empty, and `migrate dev
+    --create-only` then writes an empty migration to paste into. A first
+    migration with the file replays in the shadow database.
+  - **dbmate** writes its version row in the file's transaction, with its
+    own table qualified by `current_schema()`. After the file's
+    transaction-local `search_path`, that is `memory.schema_migrations`,
+    which does not exist, so the file rolled back. `search_path=memory` in
+    the URL creates dbmate's table there and the file applied.
+  - **Flyway** and **Prisma** refuse a database that has tables but no
+    history of theirs (`Found non-empty schema(s)`, P3005); the upgrade runs
+    baselined first. Knex, node-pg-migrate and the Supabase CLI had no such
+    check.
+  - **Not run:** Supabase's local stack (`migration up`, `db reset`),
+    Prisma with a schema name, `dbmate`'s `schema.sql` dump (`--no-dump-schema`
+    was set), a tracked 1.5 database (the upgrade runs started untracked and
+    so printed the adoption too), and Atlas (named in the 1.6 text, not in
+    this item; its claim left the guide).
 - **Inspection without changes.** `inspectPostgresInstallation`
   (`src/db/migrations/inspect.ts`), behind `MemoryStore.inspectInstallation`
   and the CLI's `check`, reads the same catalog facts with the runner's

@@ -878,7 +878,7 @@ release, since the guide is read from `main`.
   `MemoryStore.migrationSql`; `--out` writes a file, `--json` is exit 2,
   and libSQL, in-memory and custom stores are exit 2; see
   [features/postgres.md](./features/postgres.md#the-migrate-runner).
-- [ ] `feat/scope-key-expression-index`: migration 0005 adds a unique
+- [x] `feat/scope-key-expression-index`: migration 0005 adds a unique
   index on `(namespace, entity_id, coalesce(agent_id, ''),
   coalesce(session_id, ''), key) WHERE key IS NOT NULL`, the shape the
   libSQL backend already uses, and keyed writes name it in `ON CONFLICT`.
@@ -893,6 +893,18 @@ release, since the guide is read from `main`.
   0005's `### Schema` entry, with the statements from a test of
   drizzle-kit's `generateMigration` from the 1.5 schema file to the new
   one (decision 108); decide there how the test keeps the 1.5 file.
+  Landed (decision 110): `mnemocyte_memories_scope_key_expr_idx`, which a
+  fresh install and the drizzle-kit schema file have instead of the old
+  one; `getMemoryByKey` compares `coalesce(agent_id, '') = $n`
+  (`ifnull` on libSQL), one index probe in every scope. Found: every 1.5
+  insert named the key index in `ON CONFLICT`, so a 1.6 client before
+  `migrate` failed all `add`s with `42P10`; inserts without keys now have
+  no `ON CONFLICT`, and a keyed one retries once with 0003's target. The
+  recheck measured the race between the two indexes (488 of 500 rounds of
+  five concurrent first adds lost a write), so a keyed insert that fails
+  with `23505` on 0003's index is retried once too. The
+  `keyindex` bench phase built 0005 in 1.5–1.6 s on 1,000,000 keyed
+  memories; see [features/postgres.md](./features/postgres.md#indexes-measured).
 - [ ] `docs/migration-tools`: a guide section on applying Mnemocyte's
   migrations with the team's own tool (Prisma Migrate with
   `--create-only`, the Supabase CLI, Flyway, dbmate, Knex,
@@ -906,9 +918,18 @@ release, since the guide is read from `main`.
   maintain one key index again. Ship it at least one minor after the
   release with 0005, and say in the release text that apps still on a
   version before that release lose their `ON CONFLICT` target, so they
-  must upgrade before this migration runs. Check what `fresh-install.sql`,
-  `mnemocyte sql` and `generate --adapter drizzle` write for the key
-  index at that point.
+  must upgrade before this migration runs. Since 0005, `fresh-install.sql`,
+  `mnemocyte sql` and `generate --adapter drizzle` write only the new
+  index. Use `DROP INDEX IF EXISTS`, since fresh 1.6 installs never had the
+  old one, and remove what keeps it alive: `LEGACY_SCOPE_KEY_INDEX`, the
+  `42P10` retry with `LEGACY_SCOPE_KEY_TARGET` and the `23505` retry in
+  `src/db/queries/memories.ts`, the race test in
+  `test/integration/migrate.test.ts`, the old index's name in
+  `isScopeKeyViolation`, and the catalog comparisons that leave it out.
+  drizzle-kit never knew the old index (a custom migration made it), so
+  the release text gives drizzle-kit users the `DROP INDEX IF EXISTS` for
+  a custom migration of their own; `generate --adapter drizzle` cannot
+  write it.
 
 ## Memory intelligence
 

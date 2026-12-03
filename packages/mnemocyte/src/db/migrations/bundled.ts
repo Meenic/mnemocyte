@@ -196,6 +196,12 @@ ALTER TABLE "mnemocyte_meta" ADD CONSTRAINT "mnemocyte_meta_vector_type_check" C
 CREATE INDEX "mnemocyte_events_memory_idx" ON "mnemocyte_events" USING btree ("memory_id","timestamp","id");
 `,
 	},
+	{
+		version: 5,
+		name: "0005_scope_key_expression_index",
+		sql: `CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_expr_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id",coalesce("agent_id", ''),coalesce("session_id", ''),"key") WHERE "key" IS NOT NULL;
+`,
+	},
 ];
 
 /** `migrations/0000_initial.sql.template`: the final schema of every migration above. */
@@ -260,7 +266,7 @@ CREATE INDEX "mnemocyte_events_memory_idx" ON "mnemocyte_events" USING btree ("m
 --> statement-breakpoint
 CREATE INDEX "mnemocyte_memories_scope_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id");
 --> statement-breakpoint
-CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;
+CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_expr_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id",coalesce("agent_id", ''),coalesce("session_id", ''),"key") WHERE "key" IS NOT NULL;
 --> statement-breakpoint
 CREATE INDEX "mnemocyte_memories_superseded_by_idx" ON "mnemocyte_memories" USING btree ("superseded_by") WHERE "superseded_by" IS NOT NULL;
 --> statement-breakpoint

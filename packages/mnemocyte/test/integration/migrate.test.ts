@@ -22,6 +22,7 @@ const ALL_MIGRATIONS = [
 	"0002_add_embedding_model",
 	"0003_schema_v2",
 	"0004_audit_memory_id",
+	"0005_scope_key_expression_index",
 ];
 
 // These tests commit, so they cannot run inside a rolled-back transaction.
@@ -118,7 +119,7 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 			extensionCreated: false,
 			schemaCreated: false,
 		});
-		expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4]);
+		expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4, 5]);
 		expect(await embeddingType()).toBe("vector(768)");
 
 		const client = createMemory({ store, embedder: fakeEmbedder(768) });
@@ -167,7 +168,7 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 
 		expect(result).toEqual({
 			adopted: ALL_MIGRATIONS.slice(0, 3),
-			applied: ["0003_schema_v2", "0004_audit_memory_id"],
+			applied: ALL_MIGRATIONS.slice(3),
 			extensionCreated: false,
 			schemaCreated: false,
 		});
@@ -221,7 +222,7 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 
 		await expect(migrate({ store })).resolves.toEqual({
 			adopted: ALL_MIGRATIONS.slice(0, 4),
-			applied: ["0004_audit_memory_id"],
+			applied: ALL_MIGRATIONS.slice(4),
 			extensionCreated: false,
 			schemaCreated: false,
 		});
@@ -261,6 +262,115 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 		expect(error).toMatchObject({ code: "42701" });
 	});
 
+	// The package upgraded before migrate runs: a keyed insert's target
+	// matches no index until 0005 (42P10), so it runs again with 1.5's.
+	test("a 1.5 schema takes this release's writes until 0005 runs", async () => {
+		await applyFiles(
+			"0000_initial.sql",
+			"0001_add_mnemocyte_meta.sql",
+			"0002_add_embedding_model.sql",
+			"0003_schema_v2.sql",
+			"0004_audit_memory_id.sql",
+		);
+		const memory = createMemory({ store, embedder: fakeEmbedder(1536) });
+		const shared = testScope("migrate_before_0005");
+		await memory.add({ scope: shared, content: "No key." });
+		for (const scope of [shared, { ...shared, agentId: "agent" }]) {
+			const first = await memory.add({ scope, key: "drink", content: "tea" });
+			const again = await memory.add({
+				scope,
+				key: "drink",
+				content: "coffee",
+			});
+			expect(again.id).toBe(first.id);
+		}
+		// Every agent's memories of the entity: one plain, one key each.
+		expect((await memory.stats({ scope: shared })).memoryCount).toBe(3);
+		await expect(migrate({ store })).resolves.toEqual({
+			adopted: ALL_MIGRATIONS.slice(0, 5),
+			applied: ALL_MIGRATIONS.slice(5),
+			extensionCreated: false,
+			schemaCreated: false,
+		});
+	});
+
+	// Decision 80: 0005 keeps 0003's index, so the previous release's
+	// ON CONFLICT target and key-in-use mapping keep working during a
+	// deploy, while this release's writes and lookups use 0005's.
+	// With both indexes, a racing first insert of a key fails on the one
+	// ON CONFLICT does not name (23505); the client retries it once. Without
+	// the retry most rounds lost a write.
+	test("after 0005, concurrent first adds of one key end in one row", async () => {
+		await applyFiles(
+			"0000_initial.sql",
+			"0001_add_mnemocyte_meta.sql",
+			"0002_add_embedding_model.sql",
+			"0003_schema_v2.sql",
+			"0004_audit_memory_id.sql",
+		);
+		await migrate({ store });
+		const scope = testScope("migrate_key_race");
+		const memory = createMemory({ store, embedder: fakeEmbedder(1536) });
+		await memory.add({ scope, content: "Warm up." });
+		for (let round = 0; round < 30; round += 1) {
+			const added = await Promise.all(
+				Array.from({ length: 4 }, (_, index) =>
+					memory.add({ scope, key: `k${round}`, content: `${index}` }),
+				),
+			);
+			expect(new Set(added.map((row) => row.id)).size).toBe(1);
+		}
+		expect((await memory.stats({ scope })).memoryCount).toBe(31);
+	});
+
+	test("after 0005, keyed writes work with both the old and the new target", async () => {
+		await applyFiles(
+			"0000_initial.sql",
+			"0001_add_mnemocyte_meta.sql",
+			"0002_add_embedding_model.sql",
+			"0003_schema_v2.sql",
+			"0004_audit_memory_id.sql",
+		);
+		await expect(migrate({ store })).resolves.toEqual({
+			adopted: ALL_MIGRATIONS.slice(0, 5),
+			applied: ALL_MIGRATIONS.slice(5),
+			extensionCreated: false,
+			schemaCreated: false,
+		});
+		const scope = testScope("migrate_key_index");
+		const memory = createMemory({ store, embedder: fakeEmbedder(1536) });
+		const first = await memory.add({ scope, key: "drink", content: "tea" });
+
+		// The keyed insert 1.5 sends, whose target infers 0003's index.
+		const [legacy] = await sql<{ id: string }[]>`
+			INSERT INTO mnemocyte_memories (
+				id, namespace, entity_id, key, content, embedding_model,
+				embedding_dimensions
+			)
+			VALUES (
+				${randomUUID()}, ${scope.namespace}, ${scope.entityId}, 'drink',
+				'coffee', 'migrate-test', 1536
+			)
+			ON CONFLICT (namespace, entity_id, agent_id, session_id, key)
+				WHERE key IS NOT NULL
+				DO UPDATE SET content = EXCLUDED.content
+			RETURNING id::text AS id
+		`;
+		expect(legacy?.id).toBe(first.id);
+		expect((await memory.get({ scope, key: "drink" }))?.content).toBe("coffee");
+
+		// Postgres checks the older index first and names it in the error.
+		const other = await memory.add({ scope, key: "food", content: "rice" });
+		const error = await expectMnemocyteError(
+			memory.update({ scope, id: other.id, key: "drink" }),
+			"CONFLICT",
+			"KEY_IN_USE",
+		);
+		expect(error.cause).toMatchObject({
+			constraint_name: "mnemocyte_memories_scope_key_idx",
+		});
+	});
+
 	test("adopts a schema installed from fresh-install.sql without running anything", async () => {
 		await applyFiles("fresh-install.sql");
 
@@ -270,7 +380,7 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 			extensionCreated: false,
 			schemaCreated: false,
 		});
-		expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4]);
+		expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4, 5]);
 	});
 
 	test("applies each migration once when two callers race", async () => {
@@ -287,7 +397,7 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 				ALL_MIGRATIONS,
 			);
 			expect(results.flatMap((result) => result.adopted)).toEqual([]);
-			expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4]);
+			expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4, 5]);
 		} finally {
 			await other.end();
 		}
@@ -431,7 +541,7 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 
 		expect(predicted).toEqual({
 			adopted: ALL_MIGRATIONS.slice(0, 3),
-			applied: ["0003_schema_v2", "0004_audit_memory_id"],
+			applied: ALL_MIGRATIONS.slice(3),
 			extensionCreated: false,
 			schemaCreated: false,
 		});
@@ -453,11 +563,11 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 		expect(planned).toMatchObject({
 			from: "untracked",
 			adopted: ALL_MIGRATIONS.slice(0, 3),
-			applied: ["0003_schema_v2", "0004_audit_memory_id"],
+			applied: ALL_MIGRATIONS.slice(3),
 		});
 
 		await sql.begin((tx) => tx.unsafe(planned.statements.join("\n\n")));
-		expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4]);
+		expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4, 5]);
 		await expect(migrate({ store, dryRun: true })).resolves.toEqual({
 			applied: [],
 			adopted: [],
@@ -491,7 +601,7 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 				tx.unsafe(planned.statements.join("\n\n")),
 			);
 			expect(await embeddingType()).toBe("vector(768)");
-			expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4]);
+			expect(await trackedVersions()).toEqual([0, 1, 2, 3, 4, 5]);
 		} finally {
 			await restricted.end();
 			await dropMnemocyteTables();

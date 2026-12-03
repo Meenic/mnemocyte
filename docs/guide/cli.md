@@ -385,7 +385,7 @@ when the schema is current, so run it on every deploy.
 Using memory.ts
 pgvector is not enabled in this database. Run CREATE EXTENSION vector now? [y/N] y
 Enabled pgvector.
-Applied: 0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model, 0003_schema_v2, 0004_audit_memory_id
+Applied: 0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model, 0003_schema_v2, 0004_audit_memory_id, 0005_scope_key_expression_index
 ```
 
 - **pgvector.** When the extension is not enabled, `migrate` asks before
@@ -426,7 +426,7 @@ Reads the database and reports what is installed. It changes nothing.
 ```txt
 Using memory.ts
 pgvector    0.8.7
-migrations  5 of 5 applied
+migrations  6 of 6 applied
 dimensions  1536 (vector)
 model       text-embedding-3-small
 text search english
@@ -513,8 +513,8 @@ Next, with drizzle-kit:
 - **`--dry-run`** prints the file to standard output and the steps to
   standard error, and writes nothing. It shows the language of the
   existing file, or `english` with a note when it cannot read it.
-- It prints the SQL drizzle-kit cannot write, for two custom migrations:
-  pgvector, then the key index. The whole setup,
+- It prints the SQL drizzle-kit cannot write, for one custom migration:
+  pgvector. The whole setup,
   and what to do after an upgrade, is in the
   [Postgres guide](./postgres.md#manage-the-tables-with-drizzle-kit).
 
@@ -569,8 +569,8 @@ pnpm exec mnemocyte check --json
     "pgvectorVersion": "0.8.7",
     "migrations": {
       "state": "tracked",
-      "applied": ["0000_initial", "0001_add_mnemocyte_meta", "0002_add_embedding_model", "0003_schema_v2"],
-      "pending": ["0004_audit_memory_id"]
+      "applied": ["0000_initial", "0001_add_mnemocyte_meta", "0002_add_embedding_model", "0003_schema_v2", "0004_audit_memory_id"],
+      "pending": ["0005_scope_key_expression_index"]
     },
     "dimensions": 1536,
     "vectorType": "vector",
@@ -580,7 +580,7 @@ pnpm exec mnemocyte check --json
   "problems": [
     {
       "code": "MIGRATIONS_PENDING",
-      "message": "1 migration is pending (0004_audit_memory_id). Run mnemocyte migrate."
+      "message": "1 migration is pending (0005_scope_key_expression_index). Run mnemocyte migrate."
     }
   ],
   "notes": []
@@ -633,7 +633,7 @@ pnpm exec mnemocyte check --json
 [`migrate()`](./postgres.md#what-migrate-does) returns:
 
 ```json
-{"command":"migrate","ok":true,"dryRun":true,"target":"memory.ts","backend":"postgres","connection":null,"applied":["0004_audit_memory_id"],"adopted":[],"extensionCreated":false,"schemaCreated":false,"upToDate":false}
+{"command":"migrate","ok":true,"dryRun":true,"target":"memory.ts","backend":"postgres","connection":null,"applied":["0005_scope_key_expression_index"],"adopted":[],"extensionCreated":false,"schemaCreated":false,"upToDate":false}
 ```
 
 `applied` is what a real run would apply, `adopted` what it would record

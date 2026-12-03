@@ -1,3 +1,4 @@
+import type { InArgs } from "@libsql/client";
 import {
 	createMemory,
 	type Embedder,
@@ -7,6 +8,9 @@ import {
 } from "mnemocyte";
 import { libsqlStore } from "mnemocyte/libsql";
 import { afterEach, describe, expect, test } from "vitest";
+import type { LibsqlExecutor } from "../../src/db/libsql/executor.js";
+import { getLibsqlMemoryByKey } from "../../src/db/libsql/queries.js";
+import { LIBSQL_SCOPE_KEY_INDEX } from "../../src/db/libsql/sql.js";
 import { LIBSQL_CAPABILITIES } from "../../src/memory/capabilities.js";
 import { readMemoryClientInternals } from "../../src/memory/client-internals.js";
 import { expectMnemocyteError } from "../helpers.js";
@@ -461,5 +465,41 @@ describe("libSQL installation row", () => {
 			"SELECT key FROM mnemocyte_meta",
 		);
 		expect(rows.rows).toHaveLength(0);
+	});
+});
+
+// get({ key }) compares the scope with the index's ifnull expressions, so
+// SQLite looks the row up in the key index whether the fields are set or not.
+describe("libSQL key lookup", () => {
+	test("reads the key index with and without an agent or session", async () => {
+		const { client } = await open();
+		await migrate({ store: libsqlStore({ client }), dimensions: 3 });
+		const plans: string[] = [];
+		const explaining: LibsqlExecutor = {
+			async execute(statement) {
+				const result = await client.execute({
+					sql: `EXPLAIN QUERY PLAN ${statement.sql}`,
+					args: [...statement.args] as InArgs,
+				});
+				plans.push(result.rows.map((row) => String(row.detail)).join("\n"));
+				return [];
+			},
+			batch: () => Promise.reject(new Error("Not used.")),
+			transaction: () => Promise.reject(new Error("Not used.")),
+		};
+		const shared = {
+			namespace: "app",
+			entityId: "u",
+			agentId: null,
+			sessionId: null,
+		};
+		for (const scope of [shared, { ...shared, agentId: "a", sessionId: "s" }]) {
+			await getLibsqlMemoryByKey(explaining, scope, "drink");
+		}
+		// Every column of the index bounds the search, not just a prefix.
+		expect(plans).toEqual([
+			`SEARCH mnemocyte_memories USING INDEX ${LIBSQL_SCOPE_KEY_INDEX} (namespace=? AND entity_id=? AND <expr>=? AND <expr>=? AND key=?)`,
+			`SEARCH mnemocyte_memories USING INDEX ${LIBSQL_SCOPE_KEY_INDEX} (namespace=? AND entity_id=? AND <expr>=? AND <expr>=? AND key=?)`,
+		]);
 	});
 });

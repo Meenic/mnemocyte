@@ -8,6 +8,7 @@ import {
 	type PostgresTables,
 	quoteIdentifier,
 	regclass,
+	scopeKeyIndexName,
 	sqlStringLiteral,
 } from "../tables.js";
 import {
@@ -94,6 +95,7 @@ export interface CatalogState {
 	metaModel: boolean;
 	scoped: boolean;
 	eventMemoryId: boolean;
+	scopeKeyExpressionIndex: boolean;
 }
 
 /**
@@ -160,21 +162,30 @@ export function renderInitialSchema(
  * The newest migration an untracked schema has applied: -1 for no Mnemocyte
  * tables. Each migration leaves an object the previous one lacks: `0001`
  * creates `mnemocyte_meta`, `0002` adds its `embedding_model`, `0003` adds
- * `mnemocyte_memories.namespace`, `0004` adds `mnemocyte_events.memory_id`.
+ * `mnemocyte_memories.namespace`, `0004` adds `mnemocyte_events.memory_id`,
+ * `0005` adds the scope + key expression index.
  */
 export function installedVersion(state: CatalogState): number {
-	const { memories, events, meta, metaModel, scoped, eventMemoryId } = state;
+	const {
+		memories,
+		events,
+		meta,
+		metaModel,
+		scoped,
+		eventMemoryId,
+		scopeKeyExpressionIndex,
+	} = state;
 	if (!memories && !events && !meta) {
 		return -1;
 	}
 	if (memories && events) {
-		if (!eventMemoryId) {
+		if (!eventMemoryId && !scopeKeyExpressionIndex) {
 			if (!meta && !metaModel && !scoped) return 0;
 			if (meta && !metaModel && !scoped) return 1;
 			if (meta && metaModel && !scoped) return 2;
 			if (meta && metaModel && scoped) return 3;
-		} else if (meta && metaModel && scoped) {
-			return 4;
+		} else if (meta && metaModel && scoped && eventMemoryId) {
+			return scopeKeyExpressionIndex ? 5 : 4;
 		}
 	}
 	throw new MnemocyteError({
@@ -214,7 +225,8 @@ export async function readCatalogState(
 				WHERE attrelid = ${events}
 					AND attname = 'memory_id'
 					AND NOT attisdropped
-			) AS "eventMemoryId"`,
+			) AS "eventMemoryId",
+			${regclass(scopeKeyIndexName(tables))} IS NOT NULL AS "scopeKeyExpressionIndex"`,
 		[],
 		options,
 	);

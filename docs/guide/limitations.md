@@ -48,12 +48,12 @@ them.
   another schema. Move them with `ALTER TABLE … SET SCHEMA`, or install a
   second one from `mnemocyte sql --schema`
   ([postgres.md](./postgres.md#move-an-existing-installation)).
-- **drizzle-kit needs two custom migrations, and no `push`.** The schema
+- **drizzle-kit needs one custom migration, and no `push`.** The schema
   file from `mnemocyte generate --adapter drizzle` leaves out the pgvector
-  extension and the unique key index, because drizzle-orm cannot express
-  them; the command prints their SQL.
-  `drizzle-kit push` drops that index, after which every `add` with a
-  `key` fails. The file is written for drizzle-orm 0.45, not yet 1.0
+  extension, which drizzle-orm cannot express; the command prints its SQL.
+  drizzle-kit 0.31's `push` drops the unique key index and builds it again
+  on every run (drizzle-orm issue #6386), so writes wait and an `add` with
+  a `key` in between can fail. The file is written for drizzle-orm 0.45, not yet 1.0
   ([postgres.md](./postgres.md#manage-the-tables-with-drizzle-kit)).
 - **Schema names are lower case.** `schemaName` takes letters `a`–`z`,
   digits and underscores only, so a schema created as `"Memory"` (quoted,

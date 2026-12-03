@@ -7,6 +7,7 @@ import {
 	type BenchContext,
 	describeServer,
 	halfvecPhase,
+	keyIndexPhase,
 	textSearchPhase,
 	vectorPhase,
 } from "./postgres/phases.js";
@@ -24,7 +25,7 @@ const scale = Number(process.env.MNEMOCYTE_BENCH_SCALE ?? "1");
 const runs = Number(process.env.MNEMOCYTE_BENCH_RUNS ?? "5");
 const phases = (
 	process.env.MNEMOCYTE_BENCH_PHASES ??
-	"halfvec,vector,audit,history,textsearch"
+	"halfvec,vector,audit,history,textsearch,keyindex"
 )
 	.split(",")
 	.map((phase) => phase.trim());
@@ -99,6 +100,15 @@ describe.skipIf(!databaseUrl)("Postgres index plans", () => {
 		async () => {
 			await textSearchPhase(ctx);
 			ctx.report.flush("Text search configuration");
+		},
+	);
+
+	test.runIf(phases.includes("keyindex"))(
+		"migration 0005 and the key lookups it serves",
+		{ timeout: HOUR },
+		async () => {
+			await keyIndexPhase(ctx);
+			ctx.report.flush("Scope key index");
 		},
 	);
 

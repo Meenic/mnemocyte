@@ -86,9 +86,12 @@ write is shaped as:
 The store reads the first statement's result and throws `"CONFLICT"` when
 it says so; nothing was written. Keyed `add` uses `INSERT … ON CONFLICT`
 on the unique expression index `(namespace, entity_id, ifnull(agent_id,
-''), ifnull(session_id, ''), key) WHERE key IS NOT NULL`, the stand-in for
-Postgres's `NULLS NOT DISTINCT`; scope fields are never empty, so `''`
-cannot collide with a real value. Its audit statement runs first and finds
+''), ifnull(session_id, ''), key) WHERE key IS NOT NULL`, the shape
+Postgres's `0005` index has with `coalesce`; scope fields are never empty,
+so `''` cannot collide with a real value. `get({ key })` compares the
+scope with the same `ifnull` expressions (`exactScopeConditions` in
+`src/db/scope.ts`), which SQLite matches to the index only when they are
+written the same way. Its audit statement runs first and finds
 an existing key with a `LEFT JOIN`, to write `memory.updated` with the
 existing id. `update` with audit is the `UPDATE` and an
 `INSERT … SELECT` of the updated row with the same conditions.

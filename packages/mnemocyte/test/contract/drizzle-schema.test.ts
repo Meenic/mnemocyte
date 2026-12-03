@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PGlite } from "@electric-sql/pglite";
@@ -13,17 +13,23 @@ import { postgresStore } from "mnemocyte/postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { evaluateInstallation } from "../../src/cli/check.js";
 import {
+	DRIZZLE_PGVECTOR_SQL,
 	renderDrizzleSchema,
-	renderDrizzleSetupSql,
 	renderDrizzleTextSearchIndexSql,
 } from "../../src/cli/drizzle.js";
+import { MIGRATIONS } from "../../src/db/migrations/bundled.js";
 import {
 	type InstallationReport,
 	inspectPostgresInstallation,
 } from "../../src/db/migrations/inspect.js";
 import { splitStatements } from "../../src/db/migrations/runner.js";
-import { postgresTables } from "../../src/db/tables.js";
+import {
+	LEGACY_SCOPE_KEY_INDEX,
+	postgresTables,
+	SCOPE_KEY_INDEX,
+} from "../../src/db/tables.js";
 import { toSqlExecutor } from "../../src/sql/clients.js";
+import { expectDefined } from "../helpers.js";
 import { openPGlite } from "./pglite.js";
 
 /**
@@ -64,38 +70,33 @@ interface Variant {
 
 let fileCount = 0;
 
+/** Write `source` as a schema module and import it. */
+async function importSchema(source: string): Promise<Record<string, unknown>> {
+	fileCount += 1;
+	const file = join(folder, `schema-${fileCount}.ts`);
+	await writeFile(file, source);
+	return (await import(pathToFileURL(file).href)) as Record<string, unknown>;
+}
+
 /** Write the schema for `variant` and import it. */
 async function loadSchema(
 	variant: Variant,
 ): Promise<{ source: string; module: Record<string, unknown> }> {
 	const source = renderDrizzleSchema({ ...variant, version: "0.0.0-test" });
-	fileCount += 1;
-	const file = join(folder, `schema-${fileCount}.ts`);
-	await writeFile(file, source);
-	const module = (await import(pathToFileURL(file).href)) as Record<
-		string,
-		unknown
-	>;
-	return { source, module };
+	return { source, module: await importSchema(source) };
 }
 
 /**
- * What a drizzle-kit app runs: the first custom migration, `drizzle-kit
- * generate` from an empty snapshot, then the second custom migration.
+ * What a drizzle-kit app runs: the custom migration for pgvector, then
+ * `drizzle-kit generate` from an empty snapshot.
  */
 async function drizzleKitStatements(
-	variant: Variant,
 	module: Record<string, unknown>,
 ): Promise<string[]> {
-	const setup = renderDrizzleSetupSql(variant);
 	const empty = generateDrizzleJson({});
 	const current = generateDrizzleJson(module, empty.id);
 	const generated = await generateMigration(empty, current);
-	return [
-		...splitStatements(setup.before),
-		...generated,
-		...splitStatements(setup.after),
-	];
+	return [...splitStatements(DRIZZLE_PGVECTOR_SQL), ...generated];
 }
 
 async function installWithDrizzleKit(
@@ -103,12 +104,27 @@ async function installWithDrizzleKit(
 	variant: Variant,
 ): Promise<{ statements: string[]; module: Record<string, unknown> }> {
 	const { module } = await loadSchema(variant);
-	const statements = await drizzleKitStatements(variant, module);
+	const statements = await drizzleKitStatements(module);
 	for (const statement of statements) {
 		await db.exec(statement);
 	}
 	return { statements, module };
 }
+
+/**
+ * The file 1.5.0's `generate --adapter drizzle --dimensions 1536` wrote,
+ * rendered by that release's code, and the custom migration it printed
+ * after `drizzle-kit generate` (the installation row aside, which the
+ * client writes).
+ */
+/** What drizzle-kit writes for the key index of the current schema file. */
+const KEY_INDEX_SQL = `CREATE UNIQUE INDEX "${SCOPE_KEY_INDEX}" ON "mnemocyte_memories" USING btree ("namespace","entity_id",coalesce("agent_id", ''),coalesce("session_id", ''),"key") WHERE "key" IS NOT NULL;`;
+
+const RELEASE_1_5_0 = {
+	schema: "drizzle-schema-1.5.0.ts.txt",
+	keyIndex:
+		'CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;',
+};
 
 async function installWithMigrate(db: PGlite, variant: Variant) {
 	await migrate({
@@ -134,17 +150,7 @@ async function firstUse(db: PGlite, variant: Variant): Promise<void> {
 			client: db,
 			...(variant.schema === undefined ? {} : { schemaName: variant.schema }),
 		}),
-		embedder: {
-			model: embedder.model,
-			dimensions: variant.dimensions,
-			async embed(texts) {
-				return texts.map(() =>
-					Array.from({ length: variant.dimensions }, (_value, index) =>
-						index === 0 ? 1 : 0,
-					),
-				);
-			},
-		},
+		embedder: unitEmbedder(variant.dimensions),
 	});
 	await memory.search({
 		scope: { namespace: "drizzle", entityId: "u" },
@@ -224,6 +230,21 @@ const embedder: Embedder = {
 	},
 };
 
+/** The same model at any size, embedding every text as one unit vector. */
+function unitEmbedder(dimensions: number): Embedder {
+	return {
+		model: embedder.model,
+		dimensions,
+		async embed(texts) {
+			return texts.map(() =>
+				Array.from({ length: dimensions }, (_value, index) =>
+					index === 0 ? 1 : 0,
+				),
+			);
+		},
+	};
+}
+
 describe("generate --adapter drizzle through drizzle-kit (PGlite)", () => {
 	for (const variant of VARIANTS) {
 		test(`matches a fresh install: ${JSON.stringify(variant)}`, async () => {
@@ -262,8 +283,8 @@ describe("generate --adapter drizzle through drizzle-kit (PGlite)", () => {
 		const db = await createDb();
 		await installWithDrizzleKit(db, { dimensions: 3 });
 		const memory = createMemory({ store: db, embedder });
-		// No agentId: the key index's NULLS NOT DISTINCT makes the second add
-		// update the first.
+		// No agentId: the key index's coalesce(agent_id, '') makes the second
+		// add update the first.
 		const scope = { namespace: "drizzle", entityId: "u" };
 		const first = await memory.add({ scope, key: "drink", content: "tea" });
 		const second = await memory.add({ scope, key: "drink", content: "coffee" });
@@ -315,25 +336,96 @@ describe("generate --adapter drizzle through drizzle-kit (PGlite)", () => {
 		}
 	});
 
-	// Why the guide says not to push these tables. drizzle-kit 0.31 also
-	// reads the text[] default back differently and sets it again on every
-	// push, which changes nothing.
-	test("drizzle-kit push would drop the key index", async () => {
+	// The statements of 0005's ### Schema entry in the changelog: what a 1.5
+	// installation's next drizzle-kit generate writes after mnemocyte
+	// generate.
+	test("the 1.5.0 schema file upgrades to the expression key index", async () => {
+		const variant: Variant = { dimensions: 1536 };
+		const kit = await createDb();
+		const released = await importSchema(
+			await readFile(new URL(RELEASE_1_5_0.schema, import.meta.url), "utf8"),
+		);
+		for (const statement of [
+			...(await drizzleKitStatements(released)),
+			RELEASE_1_5_0.keyIndex,
+		]) {
+			await kit.exec(statement);
+		}
+		const before = generateDrizzleJson(released);
+		const after = generateDrizzleJson(
+			(await loadSchema(variant)).module,
+			before.id,
+		);
+		const generated = await generateMigration(before, after);
+		expect(generated).toEqual([KEY_INDEX_SQL]);
+		// The same statement as Mnemocyte's own migration.
+		expect(splitStatements(expectDefined(MIGRATIONS[5]).sql)).toEqual(
+			generated,
+		);
+		for (const statement of generated) {
+			await kit.exec(statement);
+		}
+
+		const fresh = await createDb();
+		await installWithMigrate(fresh, variant);
+		await firstUse(kit, variant);
+		await firstUse(fresh, variant);
+		const upgraded = await readCatalog(kit, "public");
+		// drizzle-kit never knew the custom migration's index, so it stays
+		// until a later Mnemocyte migration drops it (decision 80).
+		expect(upgraded.indexes).toContainEqual({
+			table: "mnemocyte_memories",
+			name: LEGACY_SCOPE_KEY_INDEX,
+			definition: expect.stringContaining("NULLS NOT DISTINCT"),
+		});
+		expect({
+			...upgraded,
+			indexes: upgraded.indexes.filter(
+				(index) => (index as { name: string }).name !== LEGACY_SCOPE_KEY_INDEX,
+			),
+		}).toEqual(await readCatalog(fresh, "public"));
+
+		// Keyed writes take the new index as their arbiter with both in place.
+		const memory = createMemory({
+			store: kit,
+			embedder: unitEmbedder(variant.dimensions),
+		});
+		for (const scope of [
+			{ namespace: "drizzle", entityId: "u" },
+			{ namespace: "drizzle", entityId: "u", agentId: "a", sessionId: "s" },
+		]) {
+			const first = await memory.add({ scope, key: "drink", content: "tea" });
+			const second = await memory.add({
+				scope,
+				key: "drink",
+				content: "coffee",
+			});
+			expect(second.id).toBe(first.id);
+			expect((await memory.get({ scope, key: "drink" }))?.content).toBe(
+				"coffee",
+			);
+		}
+	});
+
+	// Why the guide says not to push these tables: drizzle-kit 0.31 reads an
+	// index mixing columns and expressions back as all expressions
+	// (drizzle-orm issue #6386), so every push drops the key index and
+	// builds it again, and keyed writes between the two statements have no
+	// ON CONFLICT arbiter. It also reads the text[] default back differently
+	// and sets it again, which changes nothing.
+	test("drizzle-kit push rebuilds the key index on every run", async () => {
 		const db = await createDb();
 		const { module } = await installWithDrizzleKit(db, { dimensions: 3 });
-		const { statementsToExecute } = await pushSchema(module, drizzle(db));
-		expect(statementsToExecute).toEqual([
-			'DROP INDEX "mnemocyte_memories_scope_key_idx";',
-			`ALTER TABLE "mnemocyte_memories" ALTER COLUMN "tags" SET DEFAULT '{}';`,
-		]);
-		for (const statement of statementsToExecute) {
-			await db.exec(statement);
+		for (let run = 0; run < 2; run += 1) {
+			const { statementsToExecute } = await pushSchema(module, drizzle(db));
+			expect(statementsToExecute).toEqual([
+				`DROP INDEX "${SCOPE_KEY_INDEX}";`,
+				`ALTER TABLE "mnemocyte_memories" ALTER COLUMN "tags" SET DEFAULT '{}';`,
+				KEY_INDEX_SQL,
+			]);
+			for (const statement of statementsToExecute) {
+				await db.exec(statement);
+			}
 		}
-		// ON CONFLICT has no arbiter index left (42P10).
-		const memory = createMemory({ store: db, embedder });
-		const scope = { namespace: "drizzle", entityId: "u" };
-		await expect(
-			memory.add({ scope, key: "drink", content: "tea" }),
-		).rejects.toThrow();
 	});
 });

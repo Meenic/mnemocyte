@@ -905,13 +905,24 @@ release, since the guide is read from `main`.
   with `23505` on 0003's index is retried once too. The
   `keyindex` bench phase built 0005 in 1.5–1.6 s on 1,000,000 keyed
   memories; see [features/postgres.md](./features/postgres.md#indexes-measured).
-- [ ] `docs/migration-tools`: a guide section on applying Mnemocyte's
+- [x] `docs/migration-tools`: a guide section on applying Mnemocyte's
   migrations with the team's own tool (Prisma Migrate with
   `--create-only`, the Supabase CLI, Flyway, dbmate, Knex,
   node-pg-migrate), built on `feat/migrate-sql-plans`. Prisma's and the
   Supabase CLI's docs do not say whether a migration file runs in a
   transaction, and Flyway's was not checked; settle each from its docs or
   a run before the guide says how to apply the file there.
+  Landed: [guide/migration-tools.md](./guide/migration-tools.md), its own
+  page since the section passed 150 lines, linked from the Postgres guide
+  and the README. A run in a throwaway Postgres 18 container settled it:
+  Flyway, dbmate, Knex, node-pg-migrate and the Supabase CLI wrap a file in
+  one transaction (Flyway's docs say so, Supabase's are silent); Prisma
+  does not, so its steps wrap the file in `BEGIN` and `COMMIT`. Prisma also
+  plans to drop Mnemocyte's tables unless they are declared external
+  (Preview), and dbmate needs `search_path` in its URL with a schema name.
+  Details and what was not run: [features/postgres.md](./features/postgres.md#the-migrate-runner),
+  "Other tools run the printed SQL". The guide no longer says Atlas runs
+  migrations in a transaction, which nothing here checked.
 - [ ] `feat/drop-old-key-index`: a migration drops the old
   `NULLS NOT DISTINCT` key index that `feat/scope-key-expression-index`
   keeps for clients on the previous minor (decision 80), so writes
@@ -1172,6 +1183,11 @@ Not queued. Each one comes back as an item when its condition holds.
   after `0000` (decision 109).
 - `statements` in `migrate --dry-run --json`, when someone asks to build
   migration files from a script (decision 109).
+- `--transaction` on `migrate --dry-run --sql`, which wraps the output in
+  `BEGIN` and `COMMIT`, if Prisma users find adding the two lines by hand
+  error-prone. Prisma is the one tool of the six that runs a file without a
+  transaction (`docs/migration-tools`), and the lines must stay out of the
+  default output for the others.
 - More HTTP Postgres drivers, when a user asks for one by name. Each is a
   `query` plus `batch` adapter like `feat/neon-http-driver`.
 - Entities (ARCHITECTURE.md "Memory intelligence"): names extracted with

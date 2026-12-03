@@ -18,6 +18,7 @@ const sequentialMigrations = [
 	"0002_add_embedding_model.sql",
 	"0003_schema_v2.sql",
 	"0004_audit_memory_id.sql",
+	"0005_scope_key_expression_index.sql",
 ] as const;
 
 interface TableDefinition {
@@ -215,7 +216,19 @@ describe("default fresh-install migration", () => {
 						vectorType: "vector",
 					},
 				]);
-				expect(consolidated).toEqual(sequential);
+				// An upgraded installation keeps 0003's key index next to 0005's
+				// for a release (decision 80); a fresh install has 0005's only.
+				expect(sequential.indexes).toContainEqual({
+					tableName: "mnemocyte_memories",
+					indexName: "mnemocyte_memories_scope_key_idx",
+					definition: expect.stringContaining("NULLS NOT DISTINCT"),
+				});
+				expect(consolidated).toEqual({
+					...sequential,
+					indexes: sequential.indexes.filter(
+						(index) => index.indexName !== "mnemocyte_memories_scope_key_idx",
+					),
+				});
 			} finally {
 				await sql.end();
 			}

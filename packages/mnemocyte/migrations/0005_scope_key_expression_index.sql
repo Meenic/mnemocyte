@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_expr_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id",coalesce("agent_id", ''),coalesce("session_id", ''),"key") WHERE "key" IS NOT NULL;

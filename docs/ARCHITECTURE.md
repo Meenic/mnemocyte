@@ -1226,14 +1226,17 @@ Dated 2026-10-26 unless noted.
       command prints them as SQL for two custom migrations
       (`drizzle-kit generate --custom`): pgvector before the tables, and
       the `NULLS NOT DISTINCT` partial unique key index plus the
-      `installation` row after them (since 1.6 the index alone: the client
-      writes the row, decision 79). `nullsNotDistinct` exists only on
+      `installation` row after them. `nullsNotDistinct` exists only on
       unique constraints in 0.45.4 and 1.0.0-rc.5, and a constraint cannot
       have the `WHERE "key" IS NOT NULL` that the `ON CONFLICT` arbiter
-      needs. Writing those files into drizzle-kit's folder would mean
+      needs. Since 1.6 only pgvector is left: the client writes the row
+      (decision 79), and the schema file declares `0005`'s expression key
+      index (decision 110). Writing those files into drizzle-kit's folder would mean
       writing its journal, whose format changes in 1.0.
-    - `drizzle-kit push` is documented as unsupported: it drops the key
-      index, which is not in the schema files (a test shows it).
+    - `drizzle-kit push` is documented as unsupported: it dropped the key
+      index, which was not in the schema files (a test showed it). Since
+      1.6 the index is in them, and push drops and builds it again on every
+      run instead (drizzle-orm issue #6386, decision 80).
     - A new text search configuration is a drop and add of `content_tsv`
       in drizzle-kit, which loses the GIN index while its snapshot still
       lists it. `generate` notices the changed expression and prints the
@@ -1748,8 +1751,9 @@ Dated 2026-10-26 unless noted.
       stores without transactions, reads a missing row like an unrecorded
       model, so an app writing it between the two reads is not taken for
       another database.
-80. **The key index becomes an expression index** (2026-11-22, queued as
-    `feat/scope-key-expression-index`): the maintainer chose
+80. **The key index becomes an expression index** (2026-11-22, landed with
+    `feat/scope-key-expression-index`, details in decision 110): the
+    maintainer chose
     `(namespace, entity_id, coalesce(agent_id, ''), coalesce(session_id,
     ''), key) WHERE key IS NOT NULL`, the libSQL backend's shape, over
     storing `''` for a missing agent or session. Postgres infers a partial
@@ -2682,3 +2686,67 @@ Dated 2026-10-26 unless noted.
       so the printed SQL cannot drift from what `migrate` runs. `--out`
       writes the file, since Windows PowerShell 5.1's `>` writes UTF-16
       and a memory file's `console.log` would land in standard output.
+110. **Migration 0005 adds the expression key index** (2026-12-03, landed
+    with `feat/scope-key-expression-index`, as decision 80 planned): nobody
+    uses Mnemocyte yet, so these choices keep the 1.x promise of either
+    deploy order for when someone does, rather than protect a running
+    installation. The maintainer took these recommendations:
+    - **The name is `mnemocyte_memories_scope_key_expr_idx`.** It stays
+      right after `0003`'s index is dropped, and renaming it later would
+      make drizzle-kit drop and rebuild it. libSQL keeps its own key index
+      under the old name, since it has no numbered migrations.
+    - **`getMemoryByKey` compares `coalesce(agent_id, '') = $n`**, with `''`
+      for a null field (`ifnull` on libSQL), in `exactScopeConditions`,
+      and the Postgres query adds a literal `key IS NOT NULL` so the
+      partial index's predicate is matched as written. Every scope then sends
+      the same text and reads the new index in custom and generic plans.
+      Keeping `= $n` for set fields would leave lookups with an agent or
+      session off the index once `0003`'s is gone. On `0005`'s index alone
+      1.5's form read 40 to 147 buffers on Postgres 17 against 4
+      (features/postgres.md, "Indexes measured").
+    - **A fresh install, `mnemocyte sql` and `generate --adapter drizzle`
+      have `0005`'s index only**; upgraded installations keep `0003`'s for
+      a minor. A 1.5 client on such a fresh install fails its `add`s with
+      `42P10`, the same rollback case as decision 79, and the guide gives
+      the SQL for it. Catalog comparisons of fresh and upgraded installs
+      leave the old index out.
+    - **A 1.6 client keeps writing before `0005` runs.** Found while
+      building: every 1.5 insert named the key index in `ON CONFLICT`, keys
+      or not, and Postgres rejects a target no index matches with
+      `42P10`, so a 1.6 client deployed before `migrate` failed every
+      `add`. An insert without keys now has no `ON CONFLICT`, and a keyed
+      insert that fails with `42P10` runs once more with `0003`'s target;
+      the first attempt rolled back whole. It is not run-time schema
+      detection (decision 49): it tries the new target on every call, so
+      nothing goes stale. Rejected: throwing `"MIGRATION"` for keyed
+      writes until `migrate` runs, which would stop `withMemory`'s
+      extraction in that window, and keeping 1.5's target until 1.7 with
+      the drop in 1.8, which keeps both indexes (and drizzle-kit's custom
+      migration) two releases longer. Not covered: a store whose client is
+      the app's own open transaction, which the `42P10` aborts.
+    - **The race while both indexes exist is retried once** (chosen
+      2026-12-03 after the recheck measured it; the plan had been to
+      document it as rare). Postgres checks a unique index that
+      `ON CONFLICT` does not name with an immediate check
+      (`ExecInsertIndexTuples` in `execIndexing.c`), so concurrent first
+      writes of one key end in a unique violation on `0003`'s index instead
+      of an update: with five at once, 488 of 500 rounds lost a write on
+      Postgres 18. A keyed insert that fails with `23505` on `0003`'s index
+      now runs once more and updates the row the other insert committed:
+      0 of 1,000. 1.5 clients have no retry (365 of 500 rounds with their
+      own insert), so the release text says to replace them soon after the
+      migration. Rejected: dropping `0003`'s index in `0005`, which ends
+      the race but fails every 1.5 `add` after `migrate`, the first break
+      of the one-version-older rule. A caller's own transaction is not
+      covered, as for `42P10`. The race ends with
+      `feat/drop-old-key-index`.
+    - **The 1.5.0 schema file is a checked-in fixture**
+      (`test/contract/drizzle-schema-1.5.0.ts.txt`), rendered by `v1.5.0`'s
+      own `renderDrizzleSchema`; the `.txt` keeps tsc and Biome off it. A
+      `git show` at test time needs tags that CI's checkout does not fetch,
+      and `mnemocyte@1.5.0` from npm would add a dependency whose renderer
+      is not public. The next migration adds the 1.6.0 file.
+    - **The release text gives bench numbers** for the `SHARE` lock, as for
+      `0004`: 1.54 s (Postgres 18) and 1.62 s (17) for 1,000,000 memories,
+      all keyed. No `CONCURRENTLY`: the runner applies each step in one
+      transaction.

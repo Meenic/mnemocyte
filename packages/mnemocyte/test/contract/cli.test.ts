@@ -15,7 +15,7 @@ import { createTestIo } from "../cli/io.js";
 import { openPGlite } from "./pglite.js";
 
 const ALL_MIGRATIONS =
-	"0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model, 0003_schema_v2, 0004_audit_memory_id";
+	"0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model, 0003_schema_v2, 0004_audit_memory_id, 0005_scope_key_expression_index";
 
 function embedder(dimensions: number, model = "cli-contract"): Embedder {
 	return {
@@ -498,7 +498,7 @@ describe("CLI commands (PGlite)", () => {
 			createTestIo("."),
 		);
 		await db.exec(
-			"DELETE FROM memory.mnemocyte_migrations WHERE version = 4; ALTER TABLE memory.mnemocyte_events DROP COLUMN memory_id;",
+			"DELETE FROM memory.mnemocyte_migrations WHERE version = 5; DROP INDEX memory.mnemocyte_memories_scope_key_expr_idx;",
 		);
 		const io = createTestIo(".");
 		await migrateTarget(
@@ -507,10 +507,13 @@ describe("CLI commands (PGlite)", () => {
 			io,
 		);
 		expect(io.stdout()).toContain(
-			"-- For a database with Mnemocyte migrations up to 0003_schema_v2 applied in the memory schema.\n-- Applies: 0004_audit_memory_id\n-- Apply it in one transaction, to databases in that state only.\n",
+			"-- For a database with Mnemocyte migrations up to 0004_audit_memory_id applied in the memory schema.\n-- Applies: 0005_scope_key_expression_index\n-- Apply it in one transaction, to databases in that state only.\n",
 		);
 		expect(io.stdout()).toContain(
-			"INSERT INTO \"memory\".mnemocyte_migrations (version, name) VALUES\n\t(4, '0004_audit_memory_id');\n",
+			"INSERT INTO \"memory\".mnemocyte_migrations (version, name) VALUES\n\t(5, '0005_scope_key_expression_index');\n",
+		);
+		expect(io.stdout()).toContain(
+			`CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_expr_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id",coalesce("agent_id", ''),coalesce("session_id", ''),"key") WHERE "key" IS NOT NULL;`,
 		);
 	});
 
@@ -539,7 +542,7 @@ describe("CLI commands (PGlite)", () => {
 			[
 				"Using memory.ts",
 				"pgvector    0.8.7",
-				"migrations  5 of 5 applied",
+				"migrations  6 of 6 applied",
 				"dimensions  8 (vector)",
 				"model       not recorded yet",
 				"text search english",
@@ -600,16 +603,16 @@ describe("CLI commands (PGlite)", () => {
 		const behind = await check(target(1536));
 		expect(behind.code).toBe(1);
 		expect(behind.stdout).toContain(
-			"migrations  3 of 5 applied, pending: 0003_schema_v2, 0004_audit_memory_id (not recorded)",
+			"migrations  3 of 6 applied, pending: 0003_schema_v2, 0004_audit_memory_id, 0005_scope_key_expression_index (not recorded)",
 		);
 		expect(behind.stdout).toContain(
-			"problem: 2 migrations are pending (0003_schema_v2, 0004_audit_memory_id). Run mnemocyte migrate.",
+			"problem: 3 migrations are pending (0003_schema_v2, 0004_audit_memory_id, 0005_scope_key_expression_index). Run mnemocyte migrate.",
 		);
 
 		const io = createTestIo(".");
 		expect(await migrateTarget(target(1536), args(), io)).toBe(0);
 		expect(io.stdout()).toBe(
-			"Using memory.ts\nRecorded as already applied: 0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model\nApplied: 0003_schema_v2, 0004_audit_memory_id\n",
+			"Using memory.ts\nRecorded as already applied: 0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model\nApplied: 0003_schema_v2, 0004_audit_memory_id, 0005_scope_key_expression_index\n",
 		);
 		expect((await check(target(1536))).code).toBe(0);
 	});
@@ -622,7 +625,7 @@ describe("CLI commands (PGlite)", () => {
 		const untracked = await check(target(1536));
 		expect(untracked.code).toBe(0);
 		expect(untracked.stdout).toContain(
-			"migrations  5 of 5 applied (not recorded)",
+			"migrations  6 of 6 applied (not recorded)",
 		);
 		expect(untracked.stdout).toContain(
 			"note: The schema was installed without migrate",

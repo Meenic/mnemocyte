@@ -108,7 +108,7 @@ return, and changes nothing:
 
 ```ts
 const plan = await migrate({ memory, createExtension: true, dryRun: true });
-// { applied: ["0004_audit_memory_id"], adopted: [], extensionCreated: false }
+// { applied: ["0005_scope_key_expression_index"], adopted: [], extensionCreated: false }
 ```
 
 It throws the errors a real run would throw before its first change: a
@@ -324,26 +324,15 @@ export default defineConfig({
 });
 ```
 
-drizzle-kit cannot write two parts of the schema: the pgvector extension
-and the unique index that makes keyed `add` calls update in place (it
-needs `NULLS NOT DISTINCT`, which drizzle-orm only has on constraints).
-They go in custom migrations, which `drizzle-kit generate --custom`
-creates empty for you to fill. `generate` prints the steps with the SQL
-for your setup:
+drizzle-kit cannot write the pgvector extension. It goes in a custom
+migration, which `drizzle-kit generate --custom` creates empty for you to
+fill. `generate` prints the steps:
 
 1. Unless pgvector is enabled already,
    `pnpm exec drizzle-kit generate --custom --name=pgvector`, and put
    `CREATE EXTENSION IF NOT EXISTS vector;` in the new file.
-2. `pnpm exec drizzle-kit generate` for the tables.
-3. `pnpm exec drizzle-kit generate --custom --name=mnemocyte`, and put
-   the SQL `generate` printed in the new file. For tables in `public` it
-   is:
-
-   ```sql
-   CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;
-   ```
-
-4. `pnpm exec drizzle-kit migrate`, then `pnpm exec mnemocyte check`.
+2. `pnpm exec drizzle-kit generate` for the tables and their indexes.
+3. `pnpm exec drizzle-kit migrate`, then `pnpm exec mnemocyte check`.
 
 `check` says the migrations are "not recorded". That is expected:
 drizzle-kit keeps its own history, so Mnemocyte's `mnemocyte_migrations`
@@ -351,22 +340,30 @@ table does not exist. It also notes that `mnemocyte_meta` has no
 `installation` row yet: your app's first `add` or `search` writes it,
 with the size from the embedding column and your embedder's model.
 
-Before 1.6, step 3 also inserted that row. A 1.5 client throws
-`"INSTALLATION_INVALID"` without it, so if you might roll back to 1.5
-before the app's first `add` or `search`, add the row yourself, with your
+Before 1.6, a second custom migration created the unique key index and
+inserted that row; the index is in the schema file now. A 1.5 client
+cannot use tables set up this way: it throws `"INSTALLATION_INVALID"`
+without the row, and its keyed and unkeyed `add`s fail with "no unique or
+exclusion constraint matching the ON CONFLICT specification" without the
+1.5 key index. If you might roll back to 1.5, add both yourself, with your
 embedding size and `halfvec` above 2,000 dimensions:
 
 ```sql
 INSERT INTO "mnemocyte_meta" ("key", "embedding_dimensions", "vector_type") VALUES ('installation', 1536, 'vector');
+CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;
 ```
 
 From then on, drizzle-kit manages these tables:
 
 - **Don't run `mnemocyte migrate` on them.** It would record Mnemocyte's
   migrations and later apply new ones that drizzle-kit applies too.
-- **Don't use `drizzle-kit push` on them.** Push compares the database
-  with your schema files, finds the unique index that is not in them, and
-  drops it. Every `add` with a `key` fails after that.
+- **Don't use `drizzle-kit push` on them.** drizzle-kit 0.31 reads the
+  unique key index back wrong (drizzle-orm issue
+  [#6386](https://github.com/drizzle-team/drizzle-orm/issues/6386)), so
+  every push drops it and builds it again: writes wait for the build, and
+  an `add` with a `key` between the two statements can fail. Installations set up before
+  1.6 also keep a key index that is not in the schema file (below), which
+  push would drop.
 - **After a Mnemocyte upgrade,** run `generate` again. You don't need to
   repeat any flag: it keeps the embedding size, schema and keyword search
   language of the file it wrote. It replaces its own file, never one it
@@ -377,6 +374,12 @@ From then on, drizzle-kit manages these tables:
   write, whether it rewrites a table or drops a column, and what to
   change in the SQL when drizzle-kit would lose data that Mnemocyte's own
   migration keeps.
+- **Upgrading from 1.5,** `drizzle-kit generate` writes one
+  `CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_expr_idx"`; it
+  rewrites no table. Writes to `mnemocyte_memories` wait while it builds
+  (about 1.6 s per million keyed memories). Keep the custom migration that
+  created `mnemocyte_memories_scope_key_idx`: 1.5 instances still use it
+  during the deploy, and a later release drops it.
 - **To change the [keyword search language](#keyword-search-language),**
   run `generate` with the new `--text-search-config` (it is the only time
   the flag is needed), then
@@ -635,13 +638,14 @@ see [after a Mnemocyte upgrade](#manage-the-tables-with-drizzle-kit).
 
 | Installed version | Apply, in order |
 |---|---|
-| 0.1.x | `0001_add_mnemocyte_meta.sql`, `0002_add_embedding_model.sql`, `0003_schema_v2.sql`, `0004_audit_memory_id.sql` |
-| 0.2.x, 0.3.x | `0002_add_embedding_model.sql`, `0003_schema_v2.sql`, `0004_audit_memory_id.sql` |
-| 0.4.x, 0.5.x | `0003_schema_v2.sql`, `0004_audit_memory_id.sql` |
-| 0.6.x to 1.0.x | `0004_audit_memory_id.sql` |
+| 0.1.x | `0001_add_mnemocyte_meta.sql`, `0002_add_embedding_model.sql`, `0003_schema_v2.sql`, `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql` |
+| 0.2.x, 0.3.x | `0002_add_embedding_model.sql`, `0003_schema_v2.sql`, `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql` |
+| 0.4.x, 0.5.x | `0003_schema_v2.sql`, `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql` |
+| 0.6.x to 1.0.x | `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql` |
+| 1.1.x to 1.5.x | `0005_scope_key_expression_index.sql` |
 
 ```bash
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f node_modules/mnemocyte/migrations/0004_audit_memory_id.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f node_modules/mnemocyte/migrations/0005_scope_key_expression_index.sql
 ```
 
 Installations from 0.1.x stay at 1536 dimensions. Changing the dimension of
@@ -661,6 +665,12 @@ do not wait; `deleteScope` does, since it also deletes the scope's events.
 Run it at a quiet time if your audit log is large, or trim it
 first with `pruneAuditLog`. The app keeps working before and after it, in
 either deploy order (see [upgrading](./upgrading.md#10--11)).
+
+`0005_scope_key_expression_index.sql` (1.6) builds a second unique index
+for keys. Searches and reads go on, but writes to `mnemocyte_memories`
+wait while it builds: about 1.6 s for 1,000,000 memories that all have a key,
+less with fewer keys. The app keeps working before and after it, in either
+deploy order (see [upgrading](./upgrading.md#15--16)).
 
 ## One embedding model per installation
 

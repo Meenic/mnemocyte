@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
+	DRIZZLE_PGVECTOR_SQL,
 	DRIZZLE_SCHEMA_HEADER,
 	readDrizzleSchemaShape,
 	renderDrizzleSchema,
-	renderDrizzleSetupSql,
 } from "../../src/cli/drizzle.js";
 import {
 	drizzleNextSteps,
@@ -43,8 +43,10 @@ describe("renderDrizzleSchema", () => {
 		expect(source).toContain("export const mnemocyteMemories = pgTable(");
 		expect(source).not.toContain("pgSchema");
 		expect(source).not.toContain("halfvec,");
-		// drizzle-orm cannot write it; the custom migration does.
-		expect(source).not.toContain('index("mnemocyte_memories_scope_key_idx")');
+		expect(source).toContain(
+			'uniqueIndex("mnemocyte_memories_scope_key_expr_idx")',
+		);
+		expect(source).not.toContain("NULLS NOT DISTINCT");
 	});
 
 	test("uses halfvec above 2,000 dimensions", () => {
@@ -132,22 +134,6 @@ describe("readDrizzleSchemaShape", () => {
 			schema: null,
 			textSearchConfig: null,
 		});
-	});
-});
-
-describe("renderDrizzleSetupSql", () => {
-	test("is pgvector, then the key index, with no installation row", () => {
-		expect(renderDrizzleSetupSql({})).toEqual({
-			before: "CREATE EXTENSION IF NOT EXISTS vector;\n",
-			after: `CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;
-`,
-		});
-	});
-
-	test("qualifies the names with a schema", () => {
-		const { after } = renderDrizzleSetupSql({ schema: "memory" });
-		expect(after).toContain('ON "memory"."mnemocyte_memories" USING btree');
-		expect(after).not.toContain("mnemocyte_meta");
 	});
 });
 
@@ -400,7 +386,8 @@ describe("generate --adapter drizzle", () => {
 		expect(io.stdout()).toBe(
 			renderDrizzleSchema({ dimensions: 3, schema: "memory", version: "1" }),
 		);
-		expect(io.stderr()).toContain('ON "memory"."mnemocyte_memories"');
+		expect(io.stderr()).toContain(DRIZZLE_PGVECTOR_SQL.trimEnd());
+		expect(io.stderr()).not.toContain("--name=mnemocyte");
 		await expect(readFile(file(), "utf8")).rejects.toThrow();
 	});
 
@@ -418,6 +405,7 @@ describe("generate --adapter drizzle", () => {
 			),
 		).toBe(0);
 		expect(io.stdout()).toContain("  3. pnpm exec drizzle-kit generate\n");
+		expect(io.stdout()).toContain("  4. pnpm exec drizzle-kit migrate, ");
 		expect(io.stdout()).toContain("then pnpm exec mnemocyte check\n");
 	});
 

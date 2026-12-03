@@ -37,13 +37,21 @@ describe("scope predicates", () => {
 		expect(params.values).toEqual(["app", "user-1", "agent-1", "s-1"]);
 	});
 
-	test("exact scope matches null fields as IS NULL", () => {
+	// The scope + key index's expressions, so a key lookup uses it whether
+	// the fields are set or null.
+	test("exact scope compares fields as the key index stores them", () => {
 		const params = createSqlParams();
 		expect(
 			postgresScope.exactScopeConditions(params, { ...scope, agentId: null }),
 		).toBe(
-			"namespace = $1 AND entity_id = $2 AND agent_id IS NULL AND session_id IS NULL",
+			"namespace = $1 AND entity_id = $2 AND coalesce(agent_id, '') = $3 AND coalesce(session_id, '') = $4",
 		);
+		expect(params.values).toEqual(["app", "user-1", "", ""]);
+		const libsql = createLibsqlParams();
+		expect(libsqlScope.exactScopeConditions(libsql, scope)).toBe(
+			`"namespace" = ?1 AND "entity_id" = ?2 AND ifnull("agent_id", '') = ?3 AND ifnull("session_id", '') = ?4`,
+		);
+		expect(libsql.values).toEqual(["app", "user-1", "agent-1", ""]);
 	});
 
 	test("selection matches set fields and skips missing ones", () => {

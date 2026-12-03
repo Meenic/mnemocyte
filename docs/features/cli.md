@@ -549,18 +549,22 @@ without changing what the bare command means.
   of the extra config, `vector`/`halfvec` with `dimensions`, a `tsvector`
   `customType`, `generatedAlwaysAs(sql…)` for `content_tsv` and
   `memory_id`, `index().using()` with `.op("…_cosine_ops")` and `.where()`,
-  `check()` and a named self `foreignKey()`. `tags` uses `.default([])`;
+  `uniqueIndex().using()` over columns and `sql` expressions for the key
+  index, `check()` and a named self `foreignKey()`. `tags` uses
+  `.default([])`;
   ``sql`'{}'::text[]` `` gives the same catalog. Template text is escaped
   for a JavaScript template literal (backslash, backtick, `${`), because
   drizzle's `sql` tag reads the cooked strings, so any configuration name
   comes out as written.
-- **What drizzle-kit cannot write.** `renderDrizzleSetupSql` returns the
-  SQL for two custom migrations: `CREATE EXTENSION IF NOT EXISTS vector`
-  before the tables, then `mnemocyte_memories_scope_key_idx` (partial and
-  `NULLS NOT DISTINCT`, which drizzle-orm has only on unique constraints),
-  with schema-qualified names. The `installation` row is not in it: the
-  client writes it from the embedding column on its first add or search
-  (decision 79). Until 1.5 it was an `INSERT` after the index.
+- **What drizzle-kit cannot write.** `DRIZZLE_PGVECTOR_SQL` is the custom
+  migration before the tables: `CREATE EXTENSION IF NOT EXISTS vector`.
+  The key index is in the schema file since 1.6 (decision 110): a
+  ``uniqueIndex(…).using("btree", …, sql`coalesce(…)`, …).where(…)``
+  that drizzle-kit writes as `0005`'s statement. Until 1.5 a second custom
+  migration created `mnemocyte_memories_scope_key_idx` (`NULLS NOT
+  DISTINCT`, which drizzle-orm has only on unique constraints) and inserted
+  the `installation` row, which the client now writes from the embedding
+  column on its first add or search (decision 79).
 - **Overwrite.** A file that starts with `DRIZZLE_SCHEMA_HEADER` is the
   command's own and may be replaced; any other file is kept (exit 2). An
   identical file prints "is up to date". `readDrizzleSchemaShape` reads
@@ -684,14 +688,18 @@ Windows and an immediate exit can cut output short.
 - `test/contract/drizzle-schema.test.ts` (PGlite, drizzle-kit 0.31.11's
   `drizzle-kit/api`): each generated schema goes through
   `generateDrizzleJson` and `generateMigration` from an empty snapshot,
-  between the two custom migrations, and its catalog (columns in order,
+  after the pgvector migration, and its catalog (columns in order,
   defaults and generated expressions, constraints, indexes, the
   `installation` row) must equal a `migrate` fresh install at 1536, 3072
   (`halfvec`), `simple` and in a schema. `check` reports it untracked
   with no problem; a client's keyed `add` without `agentId` updates in
   place; a configuration change through drizzle-kit plus the printed
-  index matches a fresh `simple` install; `pushSchema` would drop the key
-  index (and sets the `text[]` default again, which changes nothing).
+  index matches a fresh `simple` install; 1.5.0's schema file
+  (`drizzle-schema-1.5.0.ts.txt`, rendered by that release's code) goes to
+  the current one as `0005`'s one statement, after which the catalog
+  equals a fresh install plus `0003`'s key index and keyed `add`s update
+  in place; `pushSchema` drops and builds the key index again on every run
+  (and sets the `text[]` default again, which changes nothing).
 - `test/package/cli.test.ts`: runs `dist/cli.mjs` as a child process in
   temporary projects whose `node_modules` link to this package. One project
   has a TypeScript memory file on PGlite with a `.js` import, an

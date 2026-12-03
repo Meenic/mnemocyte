@@ -8,9 +8,18 @@ import { postgresStore } from "mnemocyte/postgres";
 import { expect } from "vitest";
 import { MIGRATIONS } from "../../../src/db/migrations/bundled.js";
 import { splitStatements } from "../../../src/db/migrations/runner.js";
+import { selectMemoryColumns } from "../../../src/db/rows.js";
+import { postgresScope } from "../../../src/db/scope.js";
+import { createSqlParams } from "../../../src/db/sql.js";
+import {
+	LEGACY_SCOPE_KEY_INDEX,
+	SCOPE_KEY_INDEX,
+	sqlStringLiteral,
+} from "../../../src/db/tables.js";
 import { changeTextSearchStatements } from "../../../src/db/text-search.js";
 import { encodeListCursor } from "../../../src/memory/cursor.js";
 import type { SqlExecutor, SqlStatement } from "../../../src/sql/executor.js";
+import { expectDefined } from "../../helpers.js";
 import {
 	capture,
 	createRecorder,
@@ -49,7 +58,8 @@ const SMALL = "small_0042";
 const QUERY = "w20";
 const INDEX = {
 	scope: "mnemocyte_memories_scope_idx",
-	scopeKey: "mnemocyte_memories_scope_key_idx",
+	scopeKey: SCOPE_KEY_INDEX,
+	legacyScopeKey: LEGACY_SCOPE_KEY_INDEX,
 	superseded: "mnemocyte_memories_superseded_by_idx",
 	tsv: "mnemocyte_memories_content_tsv_idx",
 	hnsw: "mnemocyte_memories_embedding_hnsw_idx",
@@ -1520,4 +1530,189 @@ export async function textSearchPhase(ctx: BenchContext): Promise<void> {
 			expect(m.indexes).toContain(INDEX.tsv);
 		}
 	}
+}
+
+/**
+ * Migration 0005 and the queries its index serves, on memories without
+ * embeddings (a 1536-dimension vector is stored out of line in TOAST, so
+ * the heap a btree build reads is about the same with them): one entity of
+ * 30,000 and 100-memory entities up to 1,000,000, in random heap order, a
+ * third each with no agent, an agent, and an agent and session, all keyed,
+ * as extraction keys every memory it saves (the partial index then holds
+ * every row, the slowest build). The table starts as 1.5 left it, with
+ * 0003's key index, so the timed build is the migration's own statement.
+ * Then `getMemoryByKey` as 1.5 wrote it (`agent_id IS NULL`,
+ * `agent_id = $3`) and as it is now (`coalesce(agent_id, '') = $3`), with
+ * both key indexes (after 0005) and with 0005's alone (a fresh install, or
+ * after the old one is dropped), as custom and generic plans, and the
+ * keyed upsert's arbiter.
+ */
+export async function keyIndexPhase(ctx: BenchContext): Promise<void> {
+	const section = "scope key index";
+	const { db, runs } = ctx;
+	const total = scaled(ctx, 1_000_000, 10_000);
+	const large = scaled(ctx, 30_000, 100);
+	await resetSchema(db);
+	await migrate({ store: postgresStore({ client: db }), dimensions: 1536 });
+	const legacy = splitStatements(expectDefined(MIGRATIONS[3]).sql).find(
+		(statement) => statement.includes(INDEX.legacyScopeKey),
+	);
+	await db.query(expectDefined(legacy), []);
+	await db.query(drop(INDEX.scopeKey), []);
+	await db.query(
+		"UPDATE mnemocyte_meta SET embedding_model = $1 WHERE key = 'installation'",
+		[BENCH_MODEL],
+	);
+	const loadMs = await elapsed(() =>
+		db.query(
+			`INSERT INTO mnemocyte_memories (
+				id, namespace, entity_id, agent_id, session_id, key, content,
+				embedding_model, embedding_dimensions
+			)
+			SELECT gen_random_uuid(), $1,
+				CASE WHEN n < $2 THEN $3 ELSE 'e' || ((n - $2) / 100) END,
+				CASE WHEN n % 3 > 0 THEN 'agent' END,
+				CASE WHEN n % 3 = 2 THEN 'session' END,
+				'k' || n,
+				'memory ' || n, $4, 1536
+			FROM generate_series(0, $5::int - 1) AS n
+			ORDER BY md5(n::text)`,
+			[NAMESPACE, large, LARGE, BENCH_MODEL, total],
+		),
+	);
+	await db.query("VACUUM ANALYZE mnemocyte_memories", []);
+	const migration = expectDefined(MIGRATIONS[5]);
+	if (migration.name !== "0005_scope_key_expression_index") {
+		throw new Error("Expected migration 0005_scope_key_expression_index.");
+	}
+	const buildMs = await elapsed(async () => {
+		for (const statement of splitStatements(migration.sql)) {
+			await db.query(statement, []);
+		}
+	});
+	await db.query("ANALYZE mnemocyte_memories", []);
+	const sizes = await db.query<{ name: string; bytes: string | number }>(
+		`SELECT relname AS name, pg_relation_size(oid) AS bytes
+		FROM pg_catalog.pg_class
+		WHERE relname IN ('mnemocyte_memories', $1, $2)
+		ORDER BY relname`,
+		[INDEX.legacyScopeKey, INDEX.scopeKey],
+	);
+	ctx.report.add(section, {
+		case: `0005 on ${total} memories (${large} in ${LARGE})`,
+		variant: "default",
+		note: `load ${(loadMs / 1000).toFixed(1)} s; CREATE UNIQUE INDEX ${(buildMs / 1000).toFixed(2)} s; ${sizes.map((size) => `${size.name.replace(/^mnemocyte_memories_?/, "") || "table"} ${formatBytes(Number(size.bytes))}`).join(", ")}`,
+	});
+
+	const client = benchClient(ctx, 1536);
+	const indexSetups: Array<[string, string[]]> = [
+		["both key indexes", []],
+		["0005's index only", [drop(INDEX.legacyScopeKey)]],
+	];
+	const scopes: Array<
+		[string, { entityId: string; agentId?: string; sessionId?: string }, string]
+	> = [
+		["no agent or session", { entityId: LARGE }, "k3"],
+		["agent", { entityId: LARGE, agentId: "agent" }, "k13"],
+		[
+			"agent and session",
+			{ entityId: LARGE, agentId: "agent", sessionId: "session" },
+			"k23",
+		],
+	];
+	let generic = 0;
+	for (const [label, scope, key] of scopes) {
+		client.recorder.clear();
+		const found = await client.memory.get({ scope, key });
+		expect(found?.key).toBe(key);
+		const current = findStatement(
+			client.recorder.log,
+			"FROM mnemocyte_memories",
+		);
+		const params = createSqlParams();
+		const previous: SqlStatement = {
+			sql: `SELECT ${selectMemoryColumns()}
+			FROM mnemocyte_memories
+			WHERE ${postgresScope.visibilityConditions(params, {
+				scope: {
+					namespace: NAMESPACE,
+					entityId: LARGE,
+					agentId: scope.agentId ?? null,
+					sessionId: scope.sessionId ?? null,
+				},
+				exactAgent: true,
+				exactSession: true,
+			})} AND key = ${params.add(key)}
+			LIMIT 1`,
+			params: params.values,
+		};
+		for (const [variant, setup] of indexSetups) {
+			const now = await measure(db, current, { runs, setup });
+			ctx.report.add(section, {
+				case: `getMemoryByKey, ${label}`,
+				variant,
+				measurement: now,
+			});
+			const before = await measure(db, previous, { runs, setup });
+			ctx.report.add(section, {
+				case: `getMemoryByKey as 1.5 wrote it, ${label}`,
+				variant,
+				measurement: before,
+			});
+			// A prepared statement planned once for any parameters, as a
+			// driver's named statement is after five runs.
+			generic += 1;
+			const name = `mnemocyte_bench_key_${generic}`;
+			const types = current.params.map(() => "text").join(", ");
+			const args = current.params
+				.map((value) => sqlStringLiteral(String(value)))
+				.join(", ");
+			const prepared = await measure(
+				db,
+				{ sql: `EXECUTE ${name}(${args})`, params: [] },
+				{
+					runs,
+					setup: [
+						...setup,
+						"SET LOCAL plan_cache_mode = force_generic_plan",
+						`PREPARE ${name}(${types}) AS ${current.sql}`,
+					],
+				},
+			);
+			await db.query(`DEALLOCATE ${name}`, []);
+			ctx.report.add(section, {
+				case: `getMemoryByKey, ${label}, generic plan`,
+				variant,
+				measurement: prepared,
+			});
+			if (ctx.scale === 1) {
+				expect(now.indexes).toContain(INDEX.scopeKey);
+				expect(prepared.indexes).toContain(INDEX.scopeKey);
+			}
+		}
+	}
+
+	client.recorder.block((s) =>
+		s.sql.includes("INSERT INTO mnemocyte_memories"),
+	);
+	const upsert = await capture(() =>
+		client.memory.add({
+			scope: { entityId: LARGE, agentId: "agent" },
+			key: "k13",
+			content: "keyed again",
+		}),
+	);
+	client.recorder.block(undefined);
+	for (const [variant, setup] of indexSetups) {
+		const m = await measure(db, upsert, { runs, setup });
+		ctx.report.add(section, {
+			case: "keyed add (existing key)",
+			variant,
+			measurement: m,
+		});
+		expect(m.arbiters).toEqual([
+			INDEX.scopeKey.replace("mnemocyte_memories_", ""),
+		]);
+	}
+	await noteSizes(ctx);
 }

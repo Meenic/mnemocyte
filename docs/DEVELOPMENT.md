@@ -937,8 +937,9 @@ where pnpm runs the package's scripts; `docs/`, `examples/` and the root
   ```
 
   `--shm-size` must exceed the 1 GB `maintenance_work_mem` the HNSW build
-  uses, or parallel builds fail. Five phases (`MNEMOCYTE_BENCH_PHASES`,
-  default `halfvec,vector,audit,history,textsearch`) seed with SQL (`test/benchmarks/postgres/seed.ts`): rows of all
+  uses, or parallel builds fail. Six phases (`MNEMOCYTE_BENCH_PHASES`,
+  default `halfvec,vector,audit,history,textsearch,keyindex`); the first
+  five seed with SQL (`test/benchmarks/postgres/seed.ts`): rows of all
   entities interleaved in time order, vectors from 256 random cluster centers
   plus noise, one memory in ten a near-copy and one in ten superseded, and
   the HNSW index rebuilt after the load. A recording executor captures the
@@ -969,8 +970,11 @@ where pnpm runs the package's scripts; `docs/`, `examples/` and the root
   measures keyword search, times the `setTextSearchConfig` rewrite to
   `simple` at 1 GB `maintenance_work_mem` for both statement lists (rolled
   back) and through the function at the server's setting, then measures
-  keyword search again. Warm rows report the
-  slowest run next to the median. Results go to
+  keyword search again. The `keyindex` phase loads 1,000,000 memories
+  without embeddings at 1.5's key index, times migration 0005, then
+  measures `getMemoryByKey` as 1.5 and 1.6 write it (custom and generic
+  plans) and the keyed upsert, with both key indexes and with 0005's
+  alone. Warm rows report the slowest run next to the median. Results go to
   `MNEMOCYTE_BENCH_OUT` or `bench-results/postgres-plans-<time>.md`
   (ignored by git); Vitest hides a passing test's console output. At the
   full scale (`MNEMOCYTE_BENCH_SCALE=1`) the run fails when a plan stops

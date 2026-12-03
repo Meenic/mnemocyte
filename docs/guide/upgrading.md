@@ -6,8 +6,8 @@ ones between your version and the current one, in order. The full list of change
 [changelog](../../CHANGELOG.md).
 
 After upgrading the package, run `pnpm exec mnemocyte migrate` (or
-`migrate({ memory })`) in every deploy. 0.6 and 1.1 change the schema;
-the other releases add no migration. See
+`migrate({ memory })`) in every deploy. 0.6, 1.1 and 1.6 change the
+schema; the other releases add no migration. See
 [upgrade an existing installation](./postgres.md#upgrade-an-existing-installation)
 for applying the SQL files with `psql` instead.
 
@@ -336,3 +336,40 @@ CLI connects to if your project has both `.env.local` and `.env`.
   is left as is, and the CLI still finds it where it is.
 - **`--json` plans gain `connection`.** `migrate --dry-run --json` and
   `text-search --dry-run --json` add a field; no field is removed.
+
+## 1.5 → 1.6
+
+Your code keeps working. The database has one migration, and drizzle-kit
+setups get one new index from it.
+
+- **Migration `0005_scope_key_expression_index.sql`.** It adds a second
+  unique index on the scope and `key`, which keyed `add` calls and
+  `get({ key })` use from 1.6 on. Searches and reads go on while it
+  builds, but writes to `mnemocyte_memories` wait: about 1.6 s for 1,000,000
+  memories that all have a key, less with fewer keys.
+- **Deploy in either order.** The old key index stays, so 1.5 keeps
+  working after the migration. 1.6 keeps working before it: a keyed `add`
+  that finds no new index tries once more the way 1.5 wrote it. A later
+  release drops the old index; upgrade every process to 1.6 or later
+  before that one runs.
+- **Rolling back to 1.5 on a database 1.6 installed.** A fresh 1.6
+  install has only the new key index, and every 1.5 `add` needs the old
+  one. Create it before you roll back:
+
+  ```sql
+  CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;
+  ```
+- **Replace 1.5 processes soon after the migration.** While both key
+  indexes exist, two processes that add the same new key in the same
+  scope at the same moment can make the second fail with a unique
+  violation instead of updating the first; with five such adds at once,
+  most rounds lost one. 1.6 retries that insert once and updates the row.
+  A 1.5 process does not, so its `add` throws `"DB"`; adding again updates
+  the row.
+- **drizzle-kit:** run `mnemocyte generate --adapter drizzle`, then
+  `drizzle-kit generate`, which writes one `CREATE UNIQUE INDEX`. New
+  setups no longer need the custom migration for the key index; see
+  [manage the tables with drizzle-kit](./postgres.md#manage-the-tables-with-drizzle-kit).
+- **`mnemocyte check` passes on a missing `installation` row.**
+  `INSTALLATION_ROW_MISSING` moved from the problems to the notes of
+  `--json`, and the first `add` or `search` writes the row.

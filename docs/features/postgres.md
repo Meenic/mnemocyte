@@ -38,7 +38,8 @@ Indexes:
 | Index | Columns | Why |
 |---|---|---|
 | `mnemocyte_memories_scope_idx` | btree `(namespace, entity_id, agent_id, session_id)` | Every query filters by scope. Replaces `(entity_id)` and `(entity_id, type)`. |
-| `mnemocyte_memories_scope_key_idx` | unique btree scope + `key`, `NULLS NOT DISTINCT`, `WHERE key IS NOT NULL` | One row per key and scope, for the planned `add` upserts. `NULLS NOT DISTINCT` (Postgres 15+) makes two rows with a null `agent_id` and the same key collide. |
+| `mnemocyte_memories_scope_key_expr_idx` | unique btree `(namespace, entity_id, coalesce(agent_id, ''), coalesce(session_id, ''), key) WHERE key IS NOT NULL` | One row per key and scope: the `ON CONFLICT` arbiter of keyed `add`s and the index `get({ key })` reads. `coalesce` makes two rows with a null `agent_id` and the same key collide; scope fields are never empty, so `''` cannot clash with a real one. Added by `0005`. |
+| `mnemocyte_memories_scope_key_idx` | unique btree scope + `key`, `NULLS NOT DISTINCT`, `WHERE key IS NOT NULL` | Upgraded installations only: `0003`'s key index, which 1.5 clients name in `ON CONFLICT`. `0005` keeps it for one minor release (decision 80); a fresh install does not have it. |
 | `mnemocyte_memories_superseded_by_idx` | partial btree `(superseded_by) WHERE superseded_by IS NOT NULL` | The foreign-key check on delete and the dependents check in the delete CTE look rows up by `superseded_by`. |
 | `mnemocyte_memories_content_tsv_idx` | GIN `(content_tsv)` | Full-text `@@` without parsing every row. |
 | `mnemocyte_memories_embedding_hnsw_idx` | HNSW `vector_cosine_ops` or `halfvec_cosine_ops` | Cosine kNN. |
@@ -127,6 +128,29 @@ and 100 small ones) the HNSW index is 328 MB next to a 355 MB table and
 builds in 23 s; a large-entity search takes 2.6 ms against 303 ms without
 it, and a small entity's 1.4 ms through the scope index.
 
+The scope + key rows above were measured on `0003`'s index. The `keyindex`
+phase measures `0005`'s (2026-12-03, Postgres 18.6 and 17.11 with
+pgvector 0.8.7, same image settings): 1,000,000 memories without
+embeddings, one entity of 30,000 and the rest in entities of 100, a third
+each with no agent, an agent, and an agent and session, every one keyed
+(extraction keys every memory it saves). The table starts with `0003`'s
+index only, as 1.5 left it.
+
+| Query | Index setup | Postgres 18 | Postgres 17 |
+|---|---|---|---|
+| `CREATE UNIQUE INDEX` of `0005` | | 1.54 s, index 47.2 MB (`0003`'s: 69.7 MB) | 1.62 s |
+| `get({ key })`, every scope, custom and generic plan | both, or `0005`'s alone | 0.03–0.05 ms, 4 buffers | 0.02–0.04 ms, 4 buffers |
+| 1.5's `get({ key })` (`agent_id IS NULL`) | `0005`'s alone | 0.04–0.05 ms, 7–19 buffers (skip scan) | 0.23–0.70 ms, 40–147 buffers |
+| keyed `add` of an existing key, arbiter `scope_key_expr_idx` | both, or `0005`'s alone | 0.36–0.39 ms | 0.33–0.34 ms |
+
+On `0005`'s index alone, 1.5's `IS NULL` and `=` filters do not match the
+`coalesce` expressions, so only `namespace`, `entity_id` and `key` bound
+the scan: Postgres 17 reads the entity's index entries in order until it
+reaches the row, and 18's skip scan jumps over most of them. The
+`coalesce` form `getMemoryByKey` sends now reads four buffers on both, so
+the lookup stays one index probe once the old index is dropped; the gap
+grows with the entity.
+
 `kind` and `importance` are plain `text` with no `CHECK` constraint; the
 library validates them before writing.
 
@@ -180,7 +204,8 @@ Files in `migrations/`:
 | `0002_add_embedding_model.sql` | Adds `mnemocyte_meta.embedding_model` and backfills it when the stored memories use exactly one model. |
 | `0003_schema_v2.sql` | Scope columns, `key`, `type` → `kind`, text ids → uuid, `content_tsv`, the new indexes, `mnemocyte_meta.vector_type`. |
 | `0004_audit_memory_id.sql` | Adds the generated `mnemocyte_events.memory_id` and `mnemocyte_events_memory_idx`. |
-| `fresh-install.sql` | The final schema of `0000`→`0004` in one file, rendered at 1536 dimensions. Only for an empty database. |
+| `0005_scope_key_expression_index.sql` | Adds `mnemocyte_memories_scope_key_expr_idx`, the `coalesce` key index; `0003`'s stays. |
+| `fresh-install.sql` | The final schema of `0000`→`0005` in one file, rendered at 1536 dimensions, with `0005`'s key index and not `0003`'s. Only for an empty database. |
 | `0000_initial.sql.template` | The same final schema with `{{EMBEDDING_DIMENSIONS}}`, `{{VECTOR_TYPE}}` and `{{TEXT_SEARCH_CONFIG}}`. Repository only: `mnemocyte sql --dimensions N` prints it rendered. |
 
 The tarball ships `migrations/*.sql` only (`files` in `package.json`); a
@@ -238,6 +263,59 @@ order, with no gap from `0000`; there is no journal.
 - The first statement is `ADD COLUMN "memory_id"`, so a second run fails
   at once with `42701` and changes nothing, like `0003`.
 
+`0005` in detail (decisions 80 and 110):
+
+- One `CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_expr_idx" …
+  (namespace, entity_id, coalesce(agent_id, ''), coalesce(session_id, ''),
+  key) WHERE key IS NOT NULL`, the shape of the libSQL backend's key index,
+  written as drizzle-kit writes it, so `generate --adapter drizzle` declares
+  the same index (see [cli.md](./cli.md#generate)).
+- A plain `CREATE INDEX` takes a `SHARE` lock on `mnemocyte_memories`:
+  reads, searches and `get` go on, while `add`, `update`, `delete`, `prune`
+  and the access tracking of recall (an `UPDATE`) wait for the build. With
+  the `keyindex` phase of `pnpm bench:postgres` on 1,000,000 memories, all
+  keyed, the build took 1.54 s on Postgres 18 and 1.62 s on 17; the partial
+  index holds keyed rows only, so a table with fewer keys builds faster. No
+  `CONCURRENTLY`, as for `0004`.
+- `0003`'s `NULLS NOT DISTINCT` index stays, because a 1.5 client names its
+  columns in `ON CONFLICT`; `feat/drop-old-key-index` drops it at least one
+  minor release later. Until then every keyed write maintains both, and a
+  fresh install, a `migrate()` fresh install and `generate --adapter
+  drizzle` have only `0005`'s. A 1.5 client on such a fresh install fails
+  keyed and unkeyed `add`s with `42P10`.
+- While both exist, concurrent first writes of one key in one scope race:
+  Postgres checks a unique index that `ON CONFLICT` does not name with an
+  immediate check (`UNIQUE_CHECK_YES` in `ExecInsertIndexTuples`,
+  `execIndexing.c`), which waits for the other transaction and then fails
+  with `23505`, while the one it names takes the speculative insertion
+  that turns the conflict into an update. Five concurrent first adds of
+  one key, 500 rounds on Postgres 18 (2026-12-03): 488 rounds lost a write
+  without a retry; with this release's retry, 0 in 1,000; 1.5's own
+  insert, 365 (23505 on `0005`'s index, plus 21 deadlocks `40P01`); with
+  `0005`'s index alone, 0. So a keyed insert that fails with `23505` on
+  `0003`'s index runs once more with the same target and updates the row
+  the other insert committed. 1.5 clients have no retry; the race ends
+  when the old index is dropped.
+- A client of this release on a schema before `0005` still writes (decision
+  110): an insert without keys has no `ON CONFLICT`, and a keyed insert that
+  fails with `42P10` (no index matches its target) runs once more with
+  `0003`'s target. The first attempt rolled back as a whole, so the retry
+  is safe; it costs one failed statement per keyed write until `migrate`
+  runs. When the store's client is itself an open transaction of the app,
+  the `42P10` (or the `23505` above) aborts it and the retry fails too.
+- `update` reports a key collision on either index as `"CONFLICT"`
+  (`KEY_IN_USE`): Postgres checks indexes in OID order and names the older
+  one while both exist.
+- A second run fails at once with `42P07` (the index exists) and changes
+  nothing.
+- Tests: `test/contract/scope-key-index.test.ts` (PGlite) and
+  `test/integration/migrate.test.ts` write keyed and unkeyed memories on a
+  1.5 schema, then migrate; the integration test also sends 1.5's own
+  keyed insert after `0005`, maps a key collision on `update`, and runs 30
+  rounds of four concurrent first adds of one key with both indexes (it
+  fails at once without the `23505` retry).
+  `test/contract/drizzle-schema.test.ts` upgrades the 1.5.0 schema file.
+
 Install paths:
 
 - Any database: `npx mnemocyte migrate` ([cli.md](./cli.md)), which calls
@@ -248,16 +326,19 @@ Install paths:
 - New database, 1536 dimensions: apply `fresh-install.sql`.
 - New database, other dimensions: render the template (`mnemocyte sql
   --dimensions N`) and apply the result.
-  It already contains the effects of `0001`→`0004`.
-- Existing 0.1.x database: apply `0001`, `0002`, `0003`, then `0004`.
-- Existing 0.2.x or 0.3.x database: apply `0002`, `0003`, then `0004`.
-- Existing 0.4.x or 0.5.x database: apply `0003`, then `0004`.
-- Existing 0.6.x to 1.0.x database: apply `0004`.
+  It already contains the effects of `0001`→`0005`.
+- Existing 0.1.x database: apply `0001`, `0002`, `0003`, `0004`, then
+  `0005`.
+- Existing 0.2.x or 0.3.x database: apply `0002`, `0003`, `0004`, then
+  `0005`.
+- Existing 0.4.x or 0.5.x database: apply `0003`, `0004`, then `0005`.
+- Existing 0.6.x to 1.0.x database: apply `0004`, then `0005`.
+- Existing 1.1.x to 1.5.x database: apply `0005`.
 
 `fresh-install.sql` is generated from the template; a unit test fails if the
 two drift, and an integration test compares its resulting catalog (columns
 in order, generated expressions, constraints, indexes, metadata) with the
-`0000`→`0004` sequence. Another compares a fresh install rendered with
+`0000`→`0005` sequence, which also has `0003`'s key index. Another compares a fresh install rendered with
 `simple` with `fresh-install.sql` changed to `simple` by
 `setTextSearchConfig`'s statements.
 
@@ -292,6 +373,11 @@ package before running `mnemocyte migrate`: a break in a minor.
 - The runner applies each migration in one transaction, so `CREATE INDEX
   CONCURRENTLY` is impossible. Document the `ACCESS EXCLUSIVE` time with
   bench numbers instead.
+- An index that `ON CONFLICT` names is part of the client's statements too:
+  Postgres rejects a target no index matches with `42P10`, for every row of
+  the insert. Replacing one takes a release that keeps both indexes, and a
+  client that falls back to the old target on `42P10`, as `0005` does
+  (decision 110).
 
 Each new migration touches:
 
@@ -381,7 +467,7 @@ loaded backend of `store: client`.
   `dimensions` (`"VALIDATION"`), checks `pg_extension` for `vector`, runs
   the template rendered for those dimensions (`halfvec` above 2,000) and
   the [text search configuration](#text-search-configuration), and
-  records `0000`→`0004`. With a schema name, the schema is created first
+  records `0000`→`0005`. With a schema name, the schema is created first
   when it is missing, and the template runs with the schema first on
   `search_path`. A missing pgvector is `"MIGRATION"` unless
   `createExtension` is set; see the next section.
@@ -389,7 +475,9 @@ loaded backend of `store: client`.
   reads the level from the catalog: `mnemocyte_memories` and
   `mnemocyte_events` (`0000`), `mnemocyte_meta` (`0001`),
   `mnemocyte_meta.embedding_model` (`0002`), `mnemocyte_memories.namespace`
-  (`0003`), `mnemocyte_events.memory_id` (`0004`). Those versions are
+  (`0003`), `mnemocyte_events.memory_id` (`0004`),
+  `mnemocyte_memories_scope_key_expr_idx` in the memories table's schema
+  (`0005`). Those versions are
   recorded without running; any other
   combination throws `"MIGRATION"`.
 - **Dimensions.** Inside each locked transaction the runner reads the
@@ -449,7 +537,7 @@ loaded backend of `store: client`.
   connection of its own for such a store (`MemoryStore.directConnection`;
   see [cli.md](./cli.md#stores-without-transactions)).
   There is no `lock_timeout`: `0003` and `0004` wait for their
-  `ACCESS EXCLUSIVE` locks as long as the server allows, and while one
+  `ACCESS EXCLUSIVE` locks, and `0005` for its `SHARE` lock, as long as the server allows, and while one
   waits, statements queued behind it on the same table wait too.
   Every step is one transaction, so a migration cannot use `CREATE INDEX
   CONCURRENTLY`.

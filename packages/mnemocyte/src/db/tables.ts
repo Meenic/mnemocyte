@@ -99,6 +99,28 @@ export function postgresTables(schema: string | null): PostgresTables {
 export const DEFAULT_TABLES: PostgresTables = postgresTables(null);
 
 /**
+ * The unique scope + key index from `0005`, over `coalesce(agent_id, '')`
+ * and `coalesce(session_id, '')`: the `ON CONFLICT` arbiter of keyed writes.
+ */
+export const SCOPE_KEY_INDEX = "mnemocyte_memories_scope_key_expr_idx";
+
+/**
+ * The `NULLS NOT DISTINCT` scope + key index of `0003`, which installations
+ * upgraded through `0005` still have until a later migration drops it.
+ */
+export const LEGACY_SCOPE_KEY_INDEX = "mnemocyte_memories_scope_key_idx";
+
+/**
+ * The scope + key index's name in the memories table's schema, for
+ * `to_regclass`: an index lives in its table's schema.
+ */
+export function scopeKeyIndexName(tables: PostgresTables): string {
+	const prefix =
+		tables.schema === null ? "" : `${quoteIdentifier(tables.schema)}.`;
+	return `${prefix}${SCOPE_KEY_INDEX}`;
+}
+
+/**
  * `to_regclass(…)` for one of the tables: null when it does not exist,
  * including when the schema does not. The name is a string literal holding
  * the same text the queries use.

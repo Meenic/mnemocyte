@@ -12,6 +12,29 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Schema
+
+- **`0005_scope_key_expression_index.sql`: after `mnemocyte generate
+  --adapter drizzle`, `drizzle-kit generate` writes one `CREATE UNIQUE
+  INDEX`; it rewrites no table and drops no column.** It is the statement
+  `mnemocyte migrate` runs too:
+
+  ```sql
+  CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_expr_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id",coalesce("agent_id", ''),coalesce("session_id", ''),"key") WHERE "key" IS NOT NULL;
+  ```
+
+  While Postgres builds it, reads and searches go on, but writes to
+  `mnemocyte_memories` wait: about 1.6 s for 1,000,000 memories that all have a
+  key, less with fewer keys. The old `mnemocyte_memories_scope_key_idx`
+  stays, because apps still on 1.5 use it during a deploy; a later
+  release drops it. 1.6 also keeps working before the migration runs, so
+  deploy in either order. Replace 1.5 processes soon after the migration:
+  while both indexes exist, a 1.5 `add` can fail with a unique violation
+  when another process adds the same new key in the same scope at the
+  same moment, which 1.6 retries. New drizzle-kit setups no longer need a custom migration for
+  the key index
+  ([upgrading](docs/guide/upgrading.md#15--16)).
+
 ### Added
 
 - **`mnemocyte migrate --dry-run --sql` prints the SQL a run would apply.**
@@ -33,10 +56,8 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
   `"INSTALLATION_INVALID"`. So `mnemocyte generate --adapter drizzle` no
   longer prints the `INSERT` for the custom migration, and a deleted row
   comes back on its own. Your app's database role needs `INSERT` on
-  `mnemocyte_meta`. Running `generate` again rewrites only the file's
-  header comment, and `drizzle-kit generate` then writes nothing. If you
-  set up drizzle-kit with 1.6 and may roll back to 1.5 before the first
-  `add` or `search`, insert the row as the
+  `mnemocyte_meta`. If you set up drizzle-kit with 1.6 and may roll back
+  to 1.5 before the first `add` or `search`, insert the row as the
   [guide](docs/guide/postgres.md#manage-the-tables-with-drizzle-kit)
   shows.
 - **`mnemocyte check` passes on a missing `installation` row.**

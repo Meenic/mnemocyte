@@ -13,7 +13,7 @@ import type {
 	MemoryKind,
 } from "../../types.js";
 import { chunk, INSERT_CHUNK_ROWS, runAtomically } from "../atomic.js";
-import { postgresConstraintName } from "../errors.js";
+import { postgresConstraintName, postgresErrorCode } from "../errors.js";
 import {
 	extractPrefixedMemoryRow,
 	type MemoryRow,
@@ -24,7 +24,11 @@ import {
 } from "../rows.js";
 import { postgresScope } from "../scope.js";
 import { createSqlParams, type SqlParams, sqlUuidV7 } from "../sql.js";
-import type { PostgresTables } from "../tables.js";
+import {
+	LEGACY_SCOPE_KEY_INDEX,
+	type PostgresTables,
+	SCOPE_KEY_INDEX,
+} from "../tables.js";
 import { formatVector } from "../vector.js";
 
 export interface MemoryFilter {
@@ -185,10 +189,20 @@ function emptyMemoryStatsCounts(): MemoryStatsCounts {
 }
 
 /**
- * The unique index on scope + key: an `add` with a key that exists in the
- * exact scope updates that row (`ON CONFLICT … DO UPDATE`).
+ * The `ON CONFLICT` target of keyed writes: the expressions and predicate of
+ * {@link SCOPE_KEY_INDEX}, which Postgres needs to infer a partial
+ * expression index as the arbiter. Scope fields are never empty, so `''`
+ * stands for null without colliding with a real value.
  */
-const SCOPE_KEY_INDEX = "mnemocyte_memories_scope_key_idx";
+const SCOPE_KEY_TARGET = `(namespace, entity_id, coalesce(agent_id, ''), coalesce(session_id, ''), key)
+			WHERE key IS NOT NULL`;
+
+/**
+ * The target of {@link LEGACY_SCOPE_KEY_INDEX}, for a schema `0005` has not
+ * reached yet: Postgres rejects a target no index matches with `42P10`.
+ */
+const LEGACY_SCOPE_KEY_TARGET = `(namespace, entity_id, agent_id, session_id, key)
+			WHERE key IS NOT NULL`;
 
 /** Columns a keyed `add` replaces on an existing row. */
 const UPSERT_REPLACED_COLUMNS = [
@@ -210,14 +224,23 @@ const UPSERT_REPLACED_COLUMNS = [
  * Insert rows, in chunks of {@link INSERT_CHUNK_ROWS} per statement, all or
  * nothing: the chunks run through {@link runAtomically}, so they commit
  * together or not at all. A keyed row whose key already exists in its exact
- * scope updates that row instead: the conflict target names the partial
- * unique index's columns and its predicate (`WHERE key IS NOT NULL`), which
- * Postgres needs to infer a partial index as the arbiter. The update keeps
- * `id`, `created_at`, the access counts and the consolidation link, and takes
- * everything else from the new row. `ON CONFLICT DO UPDATE` guarantees an
- * insert or an update for each row even under concurrency. One statement
- * cannot update the same row twice, so callers pass distinct keys; distinct
- * keys also keep two chunks from touching the same row.
+ * scope updates that row instead, through {@link SCOPE_KEY_TARGET}. The
+ * update keeps `id`, `created_at`, the access counts and the consolidation
+ * link, and takes everything else from the new row. `ON CONFLICT DO UPDATE`
+ * guarantees an insert or an update for each row even under concurrency. One
+ * statement cannot update the same row twice, so callers pass distinct keys;
+ * distinct keys also keep two chunks from touching the same row.
+ *
+ * A chunk without keys has no `ON CONFLICT`. A failed keyed insert rolled
+ * back as a whole and runs once more:
+ *
+ * - `42P10` (no index matches the target): the schema is older than `0005`,
+ *   so with {@link LEGACY_SCOPE_KEY_TARGET}.
+ * - `23505` on {@link LEGACY_SCOPE_KEY_INDEX}: a concurrent insert of the
+ *   same key committed first. Postgres checks a unique index that
+ *   `ON CONFLICT` does not name with a plain unique check, so the race
+ *   fails there instead of updating; the second attempt finds the row and
+ *   updates it.
  */
 export async function insertMemories(
 	db: SqlExecutor,
@@ -240,21 +263,46 @@ export async function insertMemories(
 		auditEventIds === undefined
 			? undefined
 			: chunk(auditEventIds, INSERT_CHUNK_ROWS);
-	const statements = chunk(rows, INSERT_CHUNK_ROWS).map((part, index) =>
-		insertMemoriesStatement(tables, part, vectorType, eventIdChunks?.[index]),
-	);
-	const results = await runAtomically(
-		db,
-		statements,
-		signal ? { signal } : undefined,
-	);
+	const run = (target: string) =>
+		runAtomically(
+			db,
+			chunk(rows, INSERT_CHUNK_ROWS).map((part, index) =>
+				insertMemoriesStatement(
+					tables,
+					part,
+					vectorType,
+					target,
+					eventIdChunks?.[index],
+				),
+			),
+			signal ? { signal } : undefined,
+		);
+	let results: Record<string, unknown>[][];
+	try {
+		results = await run(SCOPE_KEY_TARGET);
+	} catch (error) {
+		if (!rows.some((row) => row.key !== null)) {
+			throw error;
+		}
+		if (postgresErrorCode(error) === "42P10") {
+			results = await run(LEGACY_SCOPE_KEY_TARGET);
+		} else if (
+			postgresErrorCode(error) === "23505" &&
+			postgresConstraintName(error) === LEGACY_SCOPE_KEY_INDEX
+		) {
+			results = await run(SCOPE_KEY_TARGET);
+		} else {
+			throw error;
+		}
+	}
 	// Each statement returns RawMemoryRow objects (RETURNING MEMORY_COLUMNS).
 	return results.flat().map((row) => toMemoryRow(row as RawMemoryRow));
 }
 
 /**
- * One chunk's `INSERT … ON CONFLICT`. With `eventIds` (one per row), a
- * data-modifying `WITH` also writes each row's audit event from the insert's
+ * One chunk's `INSERT`, with `ON CONFLICT` on `target` when a row has a key.
+ * With `eventIds` (one per row), a data-modifying `WITH` also writes each
+ * row's audit event from the insert's
  * `RETURNING`, in the same statement: `memory.created` when the returned id
  * is the row's own, `memory.updated` when a keyed row updated an existing
  * memory, which keeps that memory's id (Postgres 17 has no `RETURNING OLD`).
@@ -263,6 +311,7 @@ function insertMemoriesStatement(
 	tables: PostgresTables,
 	rows: readonly NewMemoryRow[],
 	vectorType: VectorType,
+	target: string,
 	eventIds?: readonly string[],
 ): SqlStatement {
 	const params = createSqlParams();
@@ -302,10 +351,13 @@ function insertMemoriesStatement(
 			embedding_model, embedding_dimensions, superseded_by, superseded_at,
 			expires_at, last_accessed_at, access_count, created_at, updated_at
 		)
-		VALUES ${tuples.join(",\n")}
-		ON CONFLICT (namespace, entity_id, agent_id, session_id, key)
-			WHERE key IS NOT NULL
-			DO UPDATE SET ${replaced}
+		VALUES ${tuples.join(",\n")}${
+			rows.some((row) => row.key !== null)
+				? `
+		ON CONFLICT ${target}
+			DO UPDATE SET ${replaced}`
+				: ""
+		}
 		RETURNING ${MEMORY_COLUMNS}`;
 	if (eventIds === undefined) {
 		return { sql: insert, params: params.values };
@@ -376,6 +428,11 @@ export async function getMemoriesByIds(
 	return rows.map(toMemoryRow);
 }
 
+/**
+ * The memory with `key` in exactly `scope`. The scope fields are compared
+ * as {@link SCOPE_KEY_INDEX} stores them, so every scope, with or without
+ * an agent or session, looks the row up in that index.
+ */
 export async function getMemoryByKey(
 	db: SqlExecutor,
 	tables: PostgresTables,
@@ -387,7 +444,8 @@ export async function getMemoryByKey(
 	const rows = await db.query<RawMemoryRow>(
 		`SELECT ${MEMORY_COLUMNS}
 		FROM ${tables.memories}
-		WHERE ${exactScopeConditions(params, scope)} AND key = ${params.add(key)}
+		WHERE ${exactScopeConditions(params, scope)}
+			AND key = ${params.add(key)} AND key IS NOT NULL
 		LIMIT 1`,
 		params.values,
 		signal ? { signal } : undefined,
@@ -459,21 +517,28 @@ export interface UpdateMemoryInput {
 	audit?: { eventId: string; fields: readonly string[] };
 }
 
-/** Whether a driver error is a key collision on the scope + key index. */
+/**
+ * Whether a driver error is a key collision on either scope + key index.
+ * While both exist, Postgres checks them in OID order and reports the
+ * older one.
+ */
 export function isScopeKeyViolation(error: unknown): boolean {
-	return (
-		typeof error === "object" &&
-		error !== null &&
-		"code" in error &&
-		error.code === "23505" &&
-		postgresConstraintName(error) === SCOPE_KEY_INDEX
-	);
+	if (
+		typeof error !== "object" ||
+		error === null ||
+		!("code" in error) ||
+		error.code !== "23505"
+	) {
+		return false;
+	}
+	const name = postgresConstraintName(error);
+	return name === SCOPE_KEY_INDEX || name === LEGACY_SCOPE_KEY_INDEX;
 }
 
 /**
  * Update one visible memory in one statement and return it, or `null` when
  * no visible row has the id. A new key that collides in the row's scope
- * fails with a unique violation on {@link SCOPE_KEY_INDEX}. With `audit`, a
+ * fails with a unique violation on a scope + key index. With `audit`, a
  * data-modifying `WITH` writes the event from the update's `RETURNING`, in
  * the row's own scope, so it commits or fails with the update.
  */

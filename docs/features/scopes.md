@@ -103,20 +103,26 @@ is one statement:
 
 ```sql
 INSERT INTO mnemocyte_memories (…) VALUES (…), (…)
-ON CONFLICT (namespace, entity_id, agent_id, session_id, key)
+ON CONFLICT (namespace, entity_id, coalesce(agent_id, ''), coalesce(session_id, ''), key)
   WHERE key IS NOT NULL
   DO UPDATE SET content = EXCLUDED.content, …, updated_at = EXCLUDED.updated_at
 RETURNING …
 ```
 
-- The conflict target repeats the partial index's predicate
-  (`WHERE key IS NOT NULL`); Postgres infers a partial unique index as the
-  arbiter only when the statement's predicate implies the index's. The index
-  is `NULLS NOT DISTINCT`, so two rows with a null `agent_id` and the same key
-  collide.
+- The conflict target repeats the expressions and the predicate
+  (`WHERE key IS NOT NULL`) of `mnemocyte_memories_scope_key_expr_idx`;
+  Postgres infers a partial expression index as the arbiter only when the
+  target names the same expressions and its predicate implies the index's.
+  The index stores `coalesce(agent_id, '')`, so two rows with a null
+  `agent_id` and the same key collide. An insert without keys has no
+  `ON CONFLICT`, and on a schema before `0005` a keyed one falls back to
+  `0003`'s target ([postgres.md](./postgres.md#migrations)).
 - `ON CONFLICT DO UPDATE` guarantees an insert or an update for each row even
   under concurrency, so parallel adds with one key end in one row. The
-  integration test runs five at once.
+  integration test runs five at once. While `0003`'s index exists next to
+  `0005`'s, the race fails on the index `ON CONFLICT` does not name
+  (`23505`) and the client retries the insert once
+  ([postgres.md](./postgres.md#migrations)).
 - One statement may not update the same row twice (a cardinality violation),
   so `assertDistinctKeys` rejects a repeated key in one `addMany` with
   `"VALIDATION"` before the embedder runs.
@@ -232,9 +238,9 @@ three memories over microseconds within one millisecond.
 embedding compatibility and embeds the new text first; the patch then goes
 to the store as one `UPDATE … WHERE <visibility> AND id = $ RETURNING …`, so
 the content and its embedding always change together. Tags are normalized as
-on `add`. A new key that collides fails with SQLSTATE `23505` on
-`mnemocyte_memories_scope_key_idx`, mapped to `"CONFLICT"`; the in-memory
-store checks the same before writing. No visible row: `null`, then
+on `add`. A new key that collides fails with SQLSTATE `23505` on a scope +
+key index (`0003`'s while both exist, else `0005`'s), mapped to
+`"CONFLICT"`; the in-memory store checks the same before writing. No visible row: `null`, then
 `"NOT_FOUND"`. The audit event `memory.updated` lists the changed field
 names.
 

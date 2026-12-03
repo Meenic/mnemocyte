@@ -3,12 +3,12 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { DEFAULT_TEXT_SEARCH_CONFIG } from "../db/text-search.js";
 import type { CliArgs } from "./args.js";
 import {
+	DRIZZLE_PGVECTOR_SQL,
 	DRIZZLE_SCHEMA_HEADER,
 	type DrizzleSchemaShape,
 	drizzleContentTsvSource,
 	readDrizzleSchemaShape,
 	renderDrizzleSchema,
-	renderDrizzleSetupSql,
 	renderDrizzleTextSearchIndexSql,
 } from "./drizzle.js";
 import { projectRunner } from "./init.js";
@@ -28,30 +28,25 @@ function indent(sql: string): string {
 }
 
 /**
- * The steps after a first `generate`: the schema entry, the two custom
- * migrations drizzle-kit cannot write, and the commands in order. `run` is
- * what runs a bin in the project, such as `pnpm exec`.
+ * The steps after a first `generate`: the schema entry, the custom
+ * migration for pgvector, which drizzle-kit cannot write, and the commands
+ * in order. `run` is what runs a bin in the project, such as `pnpm exec`.
  */
 export function drizzleNextSteps(input: {
 	readonly file: string;
-	readonly schema?: string | null;
 	readonly run: string;
 }): string {
 	const { run } = input;
-	const setup = renderDrizzleSetupSql(input);
 	return `Next, with drizzle-kit:
   1. Add "${input.file}" to schema in drizzle.config.ts.
   2. Unless pgvector is enabled already, run
        ${run} drizzle-kit generate --custom --name=pgvector
      and put this in the new migration:
-${indent(setup.before)}
+${indent(DRIZZLE_PGVECTOR_SQL)}
   3. ${run} drizzle-kit generate
-  4. ${run} drizzle-kit generate --custom --name=mnemocyte
-     and put this in the new migration:
-${indent(setup.after)}
-  5. ${run} drizzle-kit migrate, then ${run} mnemocyte check
+  4. ${run} drizzle-kit migrate, then ${run} mnemocyte check
 drizzle-kit manages these tables now. Do not run mnemocyte migrate on them,
-and do not use drizzle-kit push, which drops the key index.
+and do not use drizzle-kit push, which rebuilds the key index on every run.
 `;
 }
 
@@ -169,7 +164,6 @@ export async function generateCommand(
 	const run = await projectRunner(io.cwd);
 	const firstSteps = drizzleNextSteps({
 		file: configPath(io.cwd, path),
-		schema: schema ?? null,
 		run,
 	});
 	const render = (textSearchConfig: string) =>

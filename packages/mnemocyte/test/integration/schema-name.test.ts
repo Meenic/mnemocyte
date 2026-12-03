@@ -264,7 +264,7 @@ describe.skipIf(!databaseUrl)("schemaName on Postgres", () => {
 		]);
 		expect(checked.code).toBe(0);
 		expect(checked.io.stdout()).toContain(`schema      ${MOVED}\n`);
-		expect(checked.io.stdout()).toContain("migrations  5 of 5 applied\n");
+		expect(checked.io.stdout()).toContain("migrations  6 of 6 applied\n");
 		const migrated = await run(["migrate", "--schema", MOVED]);
 		expect(migrated.code).toBe(0);
 		expect(migrated.io.stdout()).toContain("The schema is up to date.");

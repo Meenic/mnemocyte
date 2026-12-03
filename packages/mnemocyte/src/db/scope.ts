@@ -17,6 +17,12 @@ interface ScopeDialect {
 	trueLiteral: string;
 	/** A column, qualified by `table` when given, quoted as the dialect writes it. */
 	column(table: string | undefined, name: string): string;
+	/**
+	 * The function the scope + key index wraps `agent_id` and `session_id`
+	 * in: `coalesce` on Postgres, `ifnull` on SQLite, which matches an
+	 * index expression only when it is written the same way.
+	 */
+	nullAsEmpty: string;
 }
 
 /**
@@ -46,12 +52,17 @@ export interface ScopeConditions {
 		selector: StoreSelector,
 		table?: string,
 	): string;
-	/** The exact scope, where keys are unique: null fields match null rows. */
+	/**
+	 * The exact scope, where keys are unique: null fields match null rows.
+	 * Written as the scope + key index stores the scope, a null field as
+	 * `''` (scope fields are never empty), so a key lookup uses that index
+	 * with or without an agent or session.
+	 */
 	exactScopeConditions(params: ScopeParams, scope: StoreScope): string;
 }
 
 function createScopeConditions(dialect: ScopeDialect): ScopeConditions {
-	const { column, trueLiteral } = dialect;
+	const { column, trueLiteral, nullAsEmpty } = dialect;
 
 	function visibilityConditions(
 		params: ScopeParams,
@@ -104,24 +115,34 @@ function createScopeConditions(dialect: ScopeDialect): ScopeConditions {
 		params: ScopeParams,
 		scope: StoreScope,
 	): string {
-		return visibilityConditions(params, {
-			scope,
-			exactAgent: true,
-			exactSession: true,
-		});
+		const clauses = [
+			`${column(undefined, "namespace")} = ${params.add(scope.namespace)}`,
+			`${column(undefined, "entity_id")} = ${params.add(scope.entityId)}`,
+		];
+		for (const [name, value] of [
+			["agent_id", scope.agentId],
+			["session_id", scope.sessionId],
+		] as const) {
+			clauses.push(
+				`${nullAsEmpty}(${column(undefined, name)}, '') = ${params.add(value ?? "")}`,
+			);
+		}
+		return clauses.join(" AND ");
 	}
 
 	return { visibilityConditions, selectorConditions, exactScopeConditions };
 }
 
-/** Postgres: unquoted columns, `TRUE`. */
+/** Postgres: unquoted columns, `TRUE`, `coalesce`. */
 export const postgresScope: ScopeConditions = createScopeConditions({
 	trueLiteral: "TRUE",
 	column: (table, name) => (table ? `${table}.${name}` : name),
+	nullAsEmpty: "coalesce",
 });
 
-/** libSQL: quoted columns, `1`. */
+/** libSQL: quoted columns, `1`, `ifnull`. */
 export const libsqlScope: ScopeConditions = createScopeConditions({
 	trueLiteral: "1",
 	column: libsqlColumn,
+	nullAsEmpty: "ifnull",
 });

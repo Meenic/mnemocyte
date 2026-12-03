@@ -298,7 +298,8 @@ describe("schemaName (PGlite)", () => {
 	test("migrations after a fresh install run inside the schema", async () => {
 		const db = await createDb();
 		// A 0003-level installation in "memory", untracked: adoption records
-		// 0000 to 0003, then 0004 runs with "memory" first on search_path.
+		// 0000 to 0003, then 0004 and 0005 run with "memory" first on
+		// search_path.
 		await db.exec("CREATE SCHEMA memory; SET search_path TO memory, public;");
 		for (const migration of MIGRATIONS.slice(0, 4)) {
 			await db.exec(
@@ -313,7 +314,7 @@ describe("schemaName (PGlite)", () => {
 		// 0000 fixed 1536 dimensions, so no dimensions are passed.
 		const store = postgresStore({ client: db, schemaName: "memory" });
 		await expect(migrate({ store })).resolves.toEqual({
-			applied: [NAMES[4]],
+			applied: NAMES.slice(4),
 			adopted: NAMES.slice(0, 4),
 			extensionCreated: false,
 			schemaCreated: false,
@@ -322,6 +323,12 @@ describe("schemaName (PGlite)", () => {
 			"SELECT to_regclass('memory.mnemocyte_events_memory_idx')::text AS found",
 		);
 		expect(rows[0]?.found).toBe("memory.mnemocyte_events_memory_idx");
+		const keyIndex = await db.query<{ found: string | null }>(
+			"SELECT to_regclass('memory.mnemocyte_memories_scope_key_expr_idx')::text AS found",
+		);
+		expect(keyIndex.rows[0]?.found).toBe(
+			"memory.mnemocyte_memories_scope_key_expr_idx",
+		);
 		expect(await tableSchemas(db)).toEqual({
 			mnemocyte_events: ["memory"],
 			mnemocyte_memories: ["memory"],

@@ -17,10 +17,16 @@ import {
 	renderInitialSchema,
 	splitStatements,
 } from "../../src/db/migrations/runner.js";
+import {
+	LEGACY_SCOPE_KEY_INDEX,
+	SCOPE_KEY_INDEX,
+} from "../../src/db/tables.js";
 import { expectMnemocyteError } from "../helpers.js";
 
 const execFileAsync = promisify(execFile);
 const MIGRATION_NAMES = MIGRATIONS.map((migration) => migration.name);
+const ALL_VERSIONS = MIGRATIONS.map((migration) => migration.version);
+const LATEST = MIGRATIONS.length - 1;
 
 interface FakeDatabaseState {
 	/** Newest migration whose objects exist: -1 for none. */
@@ -110,6 +116,7 @@ function fakeDatabase(initial: Partial<FakeDatabaseState> = {}) {
 						metaModel: level >= 2,
 						scoped: level >= 3,
 						eventMemoryId: level >= 4,
+						scopeKeyExpressionIndex: level >= 5,
 					},
 				]);
 			}
@@ -182,7 +189,7 @@ describe("migrate", () => {
 			extensionCreated: false,
 			schemaCreated: false,
 		});
-		expect(db.state.tracked).toEqual([0, 1, 2, 3, 4]);
+		expect(db.state.tracked).toEqual(ALL_VERSIONS);
 		expect(db.log.filter((entry) => entry === "BEGIN")).toHaveLength(1);
 		expect(db.executed).toEqual(splitStatements(renderInitialSchema(768)));
 		expect(db.executed.join("\n")).toContain('"embedding" vector(768)');
@@ -241,7 +248,8 @@ describe("migrate", () => {
 			["0000_initial", "0001_add_mnemocyte_meta", "0002_add_embedding_model"],
 		],
 		[3, MIGRATION_NAMES.slice(0, 4)],
-		[4, MIGRATION_NAMES],
+		[4, MIGRATION_NAMES.slice(0, 5)],
+		[5, MIGRATION_NAMES],
 	])(
 		"adopts an untracked schema at migration %i and applies the rest",
 		async (level, adopted) => {
@@ -255,7 +263,7 @@ describe("migrate", () => {
 				extensionCreated: false,
 				schemaCreated: false,
 			});
-			expect(db.state.tracked).toEqual([0, 1, 2, 3, 4]);
+			expect(db.state.tracked).toEqual(ALL_VERSIONS);
 			// One transaction to adopt, then one per applied migration.
 			expect(transactions(db.log)).toHaveLength(
 				1 + MIGRATION_NAMES.length - adopted.length,
@@ -264,25 +272,25 @@ describe("migrate", () => {
 	);
 
 	test("runs each pending migration's statements in its own transaction", async () => {
-		const db = fakeDatabase({ schemaLevel: 3, tracked: [0, 1, 2, 3] });
+		const db = fakeDatabase({ schemaLevel: 4, tracked: [0, 1, 2, 3, 4] });
 
 		const result = await migrate({ store: db.store });
 
 		expect(result).toEqual({
-			applied: ["0004_audit_memory_id"],
+			applied: ["0005_scope_key_expression_index"],
 			adopted: [],
 			extensionCreated: false,
 			schemaCreated: false,
 		});
 		const steps = transactions(db.log);
 		expect(steps).toHaveLength(1);
-		const migration = MIGRATIONS[4];
+		const migration = MIGRATIONS[5];
 		expect(migration).toBeDefined();
 		expect(db.executed).toEqual(splitStatements(migration?.sql ?? ""));
 	});
 
 	test("does nothing when every migration is recorded", async () => {
-		const db = fakeDatabase({ schemaLevel: 4, tracked: [0, 1, 2, 3, 4] });
+		const db = fakeDatabase({ schemaLevel: LATEST, tracked: ALL_VERSIONS });
 
 		await expect(migrate({ store: db.store })).resolves.toEqual({
 			applied: [],
@@ -324,7 +332,7 @@ describe("migrate", () => {
 	});
 
 	test("accepts matching dimensions on an existing installation", async () => {
-		const db = fakeDatabase({ schemaLevel: 4, tracked: [0, 1, 2, 3, 4] });
+		const db = fakeDatabase({ schemaLevel: LATEST, tracked: ALL_VERSIONS });
 
 		await expect(
 			migrate({ store: db.store, dimensions: 1536 }),
@@ -346,6 +354,7 @@ describe("migrate", () => {
 				metaModel: false,
 				scoped: false,
 				eventMemoryId: false,
+				scopeKeyExpressionIndex: false,
 			},
 		});
 
@@ -368,7 +377,10 @@ describe("migrate", () => {
 	});
 
 	test("rejects a database migrated by a newer version", async () => {
-		const db = fakeDatabase({ schemaLevel: 4, tracked: [0, 1, 2, 3, 4, 5] });
+		const db = fakeDatabase({
+			schemaLevel: LATEST,
+			tracked: [...ALL_VERSIONS, LATEST + 1],
+		});
 
 		const error = await expectMnemocyteError(
 			migrate({ store: db.store }),
@@ -474,7 +486,7 @@ describe("migrate({ memory })", () => {
 	});
 
 	test("checks the embedder's dimensions against the installation", async () => {
-		const db = fakeDatabase({ schemaLevel: 4, tracked: [0, 1, 2, 3, 4] });
+		const db = fakeDatabase({ schemaLevel: LATEST, tracked: ALL_VERSIONS });
 		const memory = createMemory({ store: db.store, embedder: embedderOf(768) });
 
 		await expectMnemocyteError(
@@ -584,7 +596,7 @@ describe("migrate({ createExtension })", () => {
 		const result = await migrate({ store: db.store, createExtension: true });
 
 		expect(result).toEqual({
-			applied: ["0003_schema_v2", "0004_audit_memory_id"],
+			applied: MIGRATION_NAMES.slice(3),
 			adopted: [],
 			extensionCreated: false,
 			schemaCreated: false,
@@ -685,7 +697,7 @@ describe("migrate({ dryRun })", () => {
 		},
 	);
 
-	test.each([0, 1, 2, 3, 4])(
+	test.each([0, 1, 2, 3, 4, 5])(
 		"predicts a real run on an untracked schema at migration %i",
 		async (level) => {
 			const real = fakeDatabase({ schemaLevel: level });
@@ -698,7 +710,9 @@ describe("migrate({ dryRun })", () => {
 	);
 
 	test("predicts adoption when the tracking table exists but is empty", async () => {
-		await expect(dryRun({ schemaLevel: 4, tracked: [] }, {})).resolves.toEqual({
+		await expect(
+			dryRun({ schemaLevel: LATEST, tracked: [] }, {}),
+		).resolves.toEqual({
 			applied: [],
 			adopted: MIGRATION_NAMES,
 			extensionCreated: false,
@@ -707,12 +721,10 @@ describe("migrate({ dryRun })", () => {
 	});
 
 	test.each([
-		[
-			[0, 1, 2],
-			["0003_schema_v2", "0004_audit_memory_id"],
-		],
-		[[0, 1, 2, 3], ["0004_audit_memory_id"]],
-		[[0, 1, 2, 3, 4], []],
+		[[0, 1, 2], MIGRATION_NAMES.slice(3)],
+		[[0, 1, 2, 3], MIGRATION_NAMES.slice(4)],
+		[[0, 1, 2, 3, 4], ["0005_scope_key_expression_index"]],
+		[ALL_VERSIONS, []],
 	])("lists pending tracked migrations after %o", async (tracked, applied) => {
 		await expect(
 			dryRun({ schemaLevel: tracked.length - 1, tracked }, {}),
@@ -739,7 +751,7 @@ describe("migrate({ dryRun })", () => {
 		],
 		[
 			"dimensions that differ from the installation",
-			{ schemaLevel: 4, tracked: [0, 1, 2, 3, 4] },
+			{ schemaLevel: LATEST, tracked: ALL_VERSIONS },
 			{ dimensions: 768 },
 			"CONFIG",
 		],
@@ -848,6 +860,21 @@ describe("bundled migrations", () => {
 			?.trim();
 		expect(when).toContain(`("metadata"->>'memoryId')::uuid`);
 		expect(renderInitialSchema(1536)).toContain(when);
+	});
+
+	// A fresh install has the new key index only; an upgraded one keeps the
+	// NULLS NOT DISTINCT index of 0003 next to it for a release (decision 80).
+	test("add the expression key index, which a fresh install has instead of the old one", () => {
+		const keyIndex = MIGRATIONS[5];
+
+		expect(keyIndex?.name).toBe("0005_scope_key_expression_index");
+		const statements = splitStatements(keyIndex?.sql ?? "");
+		expect(statements).toEqual([
+			`CREATE UNIQUE INDEX "${SCOPE_KEY_INDEX}" ON "mnemocyte_memories" USING btree ("namespace","entity_id",coalesce("agent_id", ''),coalesce("session_id", ''),"key") WHERE "key" IS NOT NULL;`,
+		]);
+		const fresh = splitStatements(renderInitialSchema(1536));
+		expect(fresh).toContain(statements[0]);
+		expect(fresh.join("\n")).not.toContain(LEGACY_SCOPE_KEY_INDEX);
 	});
 
 	test("split into statements at the Drizzle breakpoints", () => {

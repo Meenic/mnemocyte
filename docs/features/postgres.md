@@ -39,7 +39,6 @@ Indexes:
 |---|---|---|
 | `mnemocyte_memories_scope_idx` | btree `(namespace, entity_id, agent_id, session_id)` | Every query filters by scope. Replaces `(entity_id)` and `(entity_id, type)`. |
 | `mnemocyte_memories_scope_key_expr_idx` | unique btree `(namespace, entity_id, coalesce(agent_id, ''), coalesce(session_id, ''), key) WHERE key IS NOT NULL` | One row per key and scope: the `ON CONFLICT` arbiter of keyed `add`s and the index `get({ key })` reads. `coalesce` makes two rows with a null `agent_id` and the same key collide; scope fields are never empty, so `''` cannot clash with a real one. Added by `0005`. |
-| `mnemocyte_memories_scope_key_idx` | unique btree scope + `key`, `NULLS NOT DISTINCT`, `WHERE key IS NOT NULL` | Upgraded installations only: `0003`'s key index, which 1.5 clients name in `ON CONFLICT`. `0005` keeps it for one minor release (decision 80); a fresh install does not have it. |
 | `mnemocyte_memories_superseded_by_idx` | partial btree `(superseded_by) WHERE superseded_by IS NOT NULL` | The foreign-key check on delete and the dependents check in the delete CTE look rows up by `superseded_by`. |
 | `mnemocyte_memories_content_tsv_idx` | GIN `(content_tsv)` | Full-text `@@` without parsing every row. |
 | `mnemocyte_memories_embedding_hnsw_idx` | HNSW `vector_cosine_ops` or `halfvec_cosine_ops` | Cosine kNN. |
@@ -148,8 +147,8 @@ On `0005`'s index alone, 1.5's `IS NULL` and `=` filters do not match the
 the scan: Postgres 17 reads the entity's index entries in order until it
 reaches the row, and 18's skip scan jumps over most of them. The
 `coalesce` form `getMemoryByKey` sends now reads four buffers on both, so
-the lookup stays one index probe once the old index is dropped; the gap
-grows with the entity.
+the lookup stays one index probe now that `0006` dropped the old index;
+the gap grows with the entity.
 
 `kind` and `importance` are plain `text` with no `CHECK` constraint; the
 library validates them before writing.
@@ -205,7 +204,8 @@ Files in `migrations/`:
 | `0003_schema_v2.sql` | Scope columns, `key`, `type` → `kind`, text ids → uuid, `content_tsv`, the new indexes, `mnemocyte_meta.vector_type`. |
 | `0004_audit_memory_id.sql` | Adds the generated `mnemocyte_events.memory_id` and `mnemocyte_events_memory_idx`. |
 | `0005_scope_key_expression_index.sql` | Adds `mnemocyte_memories_scope_key_expr_idx`, the `coalesce` key index; `0003`'s stays. |
-| `fresh-install.sql` | The final schema of `0000`→`0005` in one file, rendered at 1536 dimensions, with `0005`'s key index and not `0003`'s. Only for an empty database. |
+| `0006_drop_old_scope_key_index.sql` | Drops `0003`'s `mnemocyte_memories_scope_key_idx` when the installation has it. |
+| `fresh-install.sql` | The final schema of `0000`→`0006` in one file, rendered at 1536 dimensions. Only for an empty database. |
 | `0000_initial.sql.template` | The same final schema with `{{EMBEDDING_DIMENSIONS}}`, `{{VECTOR_TYPE}}` and `{{TEXT_SEARCH_CONFIG}}`. Repository only: `mnemocyte sql --dimensions N` prints it rendered. |
 
 The tarball ships `migrations/*.sql` only (`files` in `package.json`); a
@@ -278,11 +278,10 @@ order, with no gap from `0000`; there is no journal.
   index holds keyed rows only, so a table with fewer keys builds faster. No
   `CONCURRENTLY`, as for `0004`.
 - `0003`'s `NULLS NOT DISTINCT` index stays, because a 1.5 client names its
-  columns in `ON CONFLICT`; `feat/drop-old-key-index` drops it at least one
-  minor release later. Until then every keyed write maintains both, and a
-  fresh install, a `migrate()` fresh install and `generate --adapter
-  drizzle` have only `0005`'s. A 1.5 client on such a fresh install fails
-  keyed and unkeyed `add`s with `42P10`.
+  columns in `ON CONFLICT`; `0006` (1.7) drops it. Until then every keyed
+  write maintains both, and a fresh install, a `migrate()` fresh install
+  and `generate --adapter drizzle` have only `0005`'s. A 1.5 client on such
+  a fresh install fails keyed and unkeyed `add`s with `42P10`.
 - While both exist, concurrent first writes of one key in one scope race:
   Postgres checks a unique index that `ON CONFLICT` does not name with an
   immediate check (`UNIQUE_CHECK_YES` in `ExecInsertIndexTuples`,
@@ -295,26 +294,70 @@ order, with no gap from `0000`; there is no journal.
   `0005`'s index alone, 0. So a keyed insert that fails with `23505` on
   `0003`'s index runs once more with the same target and updates the row
   the other insert committed. 1.5 clients have no retry; the race ends
-  when the old index is dropped.
-- A client of this release on a schema before `0005` still writes (decision
-  110): an insert without keys has no `ON CONFLICT`, and a keyed insert that
-  fails with `42P10` (no index matches its target) runs once more with
-  `0003`'s target. The first attempt rolled back as a whole, so the retry
-  is safe; it costs one failed statement per keyed write until `migrate`
-  runs. When the store's client is itself an open transaction of the app,
-  the `42P10` (or the `23505` above) aborts it and the retry fails too.
+  when `0006` drops the old index.
+- A 1.6 client on a schema before `0005` still writes (decision 110): an
+  insert without keys has no `ON CONFLICT`, and a keyed insert that fails
+  with `42P10` (no index matches its target) runs once more with `0003`'s
+  target. 1.7 removed that retry (decision 111), so a 1.7 client's keyed
+  `add`s fail on such a schema with `"MIGRATION"` (`SCHEMA_MISSING`, see
+  [errors](#errors)). When the store's client is itself an open
+  transaction of the app, the `42P10` (or the `23505` above) aborts it and
+  the retry fails too.
 - `update` reports a key collision on either index as `"CONFLICT"`
   (`KEY_IN_USE`): Postgres checks indexes in OID order and names the older
   one while both exist.
 - A second run fails at once with `42P07` (the index exists) and changes
   nothing.
-- Tests: `test/contract/scope-key-index.test.ts` (PGlite) and
-  `test/integration/migrate.test.ts` write keyed and unkeyed memories on a
-  1.5 schema, then migrate; the integration test also sends 1.5's own
-  keyed insert after `0005`, maps a key collision on `update`, and runs 30
-  rounds of four concurrent first adds of one key with both indexes (it
-  fails at once without the `23505` retry).
-  `test/contract/drizzle-schema.test.ts` upgrades the 1.5.0 schema file.
+- Tests: `test/integration/migrate.test.ts` runs 30 rounds of four
+  concurrent first adds of one key with both indexes (it fails at once
+  without the `23505` retry). `test/contract/drizzle-schema.test.ts`
+  upgrades the 1.5.0 schema file.
+
+`0006` in detail (decisions 80 and 111):
+
+- One `DO` block that finds the schema of the `mnemocyte_memories` table
+  the name resolves to and drops `mnemocyte_memories_scope_key_idx` there
+  when it exists. A bare `DROP INDEX IF EXISTS` would look the name up
+  along the whole `search_path`: with a [schema name](#schema-name) the
+  runner keeps the connection's path after that schema, so on a fresh 1.6
+  install (which never had the index) it would drop the index of another
+  installation in `public`, and that installation's 1.5 clients would fail
+  every `add` with `42P10`. Checking with `to_regclass` first also avoids
+  the notice `IF EXISTS` sends, which postgres.js logs by default.
+- A plain `DROP INDEX` takes an `ACCESS EXCLUSIVE` lock on
+  `mnemocyte_memories`, the only lock that blocks a plain `SELECT`. The drop
+  itself is quick, but it waits for every running statement on the table,
+  and every read and write that arrives meanwhile waits behind it. No
+  `CONCURRENTLY`: it cannot run in a transaction block, as for `0004`. The
+  file sets no `lock_timeout` (decision 111).
+- After it, 1.5's insert fails with `42P10` on every `add`, since it names
+  `0003`'s columns in `ON CONFLICT` with or without a key. Every process
+  must run 1.6 or later first.
+- A 1.7 client keeps the `23505` retry and the old name in
+  `isScopeKeyViolation`, so it keeps writing and reports key collisions as
+  `"CONFLICT"` on a schema at `0005`, before `migrate` runs (decision 111).
+  Both do nothing once `0006` ran; a later minor removes them.
+- `installedVersion` reads level 6 from `0005`'s index without `0003`'s,
+  so a schema installed untracked from 1.6's `fresh-install.sql` or
+  `mnemocyte sql` adopts `0006` too, which changes nothing there.
+- drizzle-kit never declared `0003`'s index (a custom migration created
+  it), so `generate --adapter drizzle` writes the same file as 1.6 and
+  `drizzle-kit generate` has nothing to write. Installations set up with
+  drizzle-kit before 1.6 drop it with a custom migration of their own,
+  which the changelog's `### Schema` entry gives. Until they do, `check`
+  reads them as level 5 and reports `0006` pending, as it reported `0005`
+  before `drizzle-kit generate` added its index.
+- A second run finds nothing to drop and succeeds.
+- Tests: `test/contract/scope-key-index.test.ts` (PGlite) writes on a 1.6
+  schema, migrates, checks 1.5's insert fails with `42P10`, drops only the
+  index of its own installation when `public` has another, and gets
+  `"MIGRATION"` for a keyed `add` on a 1.5 schema;
+  `test/integration/migrate.test.ts` checks the drop and 1.5's insert on
+  Postgres, with `update`'s `"CONFLICT"` before and after; `test/contract/drizzle-schema.test.ts`
+  pins `generateMigration` from the 1.6.0 schema file
+  (`drizzle-schema-1.6.0.ts.txt`) as empty, and upgrades the 1.5.0 file
+  to a fresh install's catalog with the custom `DROP`, with `0006`
+  pending in `check` until it runs.
 
 Install paths:
 
@@ -326,19 +369,18 @@ Install paths:
 - New database, 1536 dimensions: apply `fresh-install.sql`.
 - New database, other dimensions: render the template (`mnemocyte sql
   --dimensions N`) and apply the result.
-  It already contains the effects of `0001`→`0005`.
-- Existing 0.1.x database: apply `0001`, `0002`, `0003`, `0004`, then
-  `0005`.
-- Existing 0.2.x or 0.3.x database: apply `0002`, `0003`, `0004`, then
-  `0005`.
-- Existing 0.4.x or 0.5.x database: apply `0003`, `0004`, then `0005`.
-- Existing 0.6.x to 1.0.x database: apply `0004`, then `0005`.
-- Existing 1.1.x to 1.5.x database: apply `0005`.
+  It already contains the effects of `0001`→`0006`.
+- Existing 0.1.x database: apply `0001` to `0006` in order.
+- Existing 0.2.x or 0.3.x database: apply `0002` to `0006` in order.
+- Existing 0.4.x or 0.5.x database: apply `0003` to `0006` in order.
+- Existing 0.6.x to 1.0.x database: apply `0004`, `0005`, then `0006`.
+- Existing 1.1.x to 1.5.x database: apply `0005`, then `0006`.
+- Existing 1.6.x database: apply `0006`.
 
 `fresh-install.sql` is generated from the template; a unit test fails if the
 two drift, and an integration test compares its resulting catalog (columns
 in order, generated expressions, constraints, indexes, metadata) with the
-`0000`→`0005` sequence, which also has `0003`'s key index. Another compares a fresh install rendered with
+`0000`→`0006` sequence. Another compares a fresh install rendered with
 `simple` with `fresh-install.sql` changed to `simple` by
 `setTextSearchConfig`'s statements.
 
@@ -396,7 +438,8 @@ Each new migration touches:
   without the entry ([DEVELOPMENT.md](../DEVELOPMENT.md#schema-entries),
   decision 108);
 - every integration test's migration list (`test/integration/*.ts`,
-  `schema-v2.ts`), whose first statement must fail with `42701` on a rerun;
+  `schema-v2.ts`), whose first statement must fail on a rerun (`42701`,
+  `42P07`) or, like `0006`'s, change nothing;
 - the "N of N applied" CLI expectations in `test/contract/cli.test.ts`,
   `test/package/cli.test.ts` and `test/integration/cli.test.ts`;
 - the docs that list migrations: this file (the table above, install
@@ -467,7 +510,7 @@ loaded backend of `store: client`.
   `dimensions` (`"VALIDATION"`), checks `pg_extension` for `vector`, runs
   the template rendered for those dimensions (`halfvec` above 2,000) and
   the [text search configuration](#text-search-configuration), and
-  records `0000`→`0005`. With a schema name, the schema is created first
+  records `0000`→`0006`. With a schema name, the schema is created first
   when it is missing, and the template runs with the schema first on
   `search_path`. A missing pgvector is `"MIGRATION"` unless
   `createExtension` is set; see the next section.
@@ -477,7 +520,8 @@ loaded backend of `store: client`.
   `mnemocyte_meta.embedding_model` (`0002`), `mnemocyte_memories.namespace`
   (`0003`), `mnemocyte_events.memory_id` (`0004`),
   `mnemocyte_memories_scope_key_expr_idx` in the memories table's schema
-  (`0005`). Those versions are
+  (`0005`), the same without `mnemocyte_memories_scope_key_idx` (`0006`).
+  Those versions are
   recorded without running; any other
   combination throws `"MIGRATION"`.
 - **Dimensions.** Inside each locked transaction the runner reads the
@@ -573,9 +617,10 @@ loaded backend of `store: client`.
   the `"CONFIG"` message names Neon's `Pool` and the CLI, which opens a
   connection of its own for such a store (`MemoryStore.directConnection`;
   see [cli.md](./cli.md#stores-without-transactions)).
-  There is no `lock_timeout`: `0003` and `0004` wait for their
-  `ACCESS EXCLUSIVE` locks, and `0005` for its `SHARE` lock, as long as the server allows, and while one
-  waits, statements queued behind it on the same table wait too.
+  There is no `lock_timeout`: `0003`, `0004` and `0006` wait for their
+  `ACCESS EXCLUSIVE` locks, and `0005` for its `SHARE` lock, as long as
+  the server allows, and while one waits, statements queued behind it on
+  the same table wait too.
   Every step is one transaction, so a migration cannot use `CREATE INDEX
   CONCURRENTLY`.
 
@@ -1213,7 +1258,9 @@ ids) use the same trick.
 ## Errors
 
 - SQLSTATE `42P01`, `42703`, `42704`, `42883` (missing table, column, object,
-  function) and `3F000` (missing schema) become `"MIGRATION"`, from
+  function), `3F000` (missing schema) and `42P10` (an `ON CONFLICT` target
+  no index matches, which only a keyed insert on a schema before `0005`
+  sends) become `"MIGRATION"`, from
   `missingSchemaError` in `src/memory/postgres.ts`: "Mnemocyte's tables are
   missing or out of date in this database (*driver message*); with a
   schema name, "in the "*name*" schema". Run mnemocyte migrate to create or

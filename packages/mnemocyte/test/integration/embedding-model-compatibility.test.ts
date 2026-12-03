@@ -27,13 +27,13 @@ function hasPostgresCode(error: unknown, code: string): boolean {
 async function applyMigration(
 	sql: ReturnType<typeof postgres>,
 	name: string,
-	duplicateCode: string,
+	duplicateCode?: string,
 ) {
 	const migration = await readFile(resolve("migrations", name), "utf8");
 	try {
 		await sql.unsafe(migration);
 	} catch (error) {
-		if (!hasPostgresCode(error, duplicateCode)) {
+		if (duplicateCode === undefined || !hasPostgresCode(error, duplicateCode)) {
 			throw error;
 		}
 	}
@@ -53,6 +53,7 @@ async function applyMigrations(sql: ReturnType<typeof postgres>) {
 	await applyMigration(sql, "0003_schema_v2.sql", "42701");
 	await applyMigration(sql, "0004_audit_memory_id.sql", "42701");
 	await applyMigration(sql, "0005_scope_key_expression_index.sql", "42P07");
+	await applyMigration(sql, "0006_drop_old_scope_key_index.sql");
 }
 
 function createEmbedder(model: string, embedCalls: string[]) {

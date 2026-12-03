@@ -298,7 +298,7 @@ describe("schemaName (PGlite)", () => {
 	test("migrations after a fresh install run inside the schema", async () => {
 		const db = await createDb();
 		// A 0003-level installation in "memory", untracked: adoption records
-		// 0000 to 0003, then 0004 and 0005 run with "memory" first on
+		// 0000 to 0003, then 0004 to 0006 run with "memory" first on
 		// search_path.
 		await db.exec("CREATE SCHEMA memory; SET search_path TO memory, public;");
 		for (const migration of MIGRATIONS.slice(0, 4)) {
@@ -329,6 +329,10 @@ describe("schemaName (PGlite)", () => {
 		expect(keyIndex.rows[0]?.found).toBe(
 			"memory.mnemocyte_memories_scope_key_expr_idx",
 		);
+		const oldIndex = await db.query<{ found: string | null }>(
+			"SELECT to_regclass('memory.mnemocyte_memories_scope_key_idx')::text AS found",
+		);
+		expect(oldIndex.rows[0]?.found).toBeNull();
 		expect(await tableSchemas(db)).toEqual({
 			mnemocyte_events: ["memory"],
 			mnemocyte_memories: ["memory"],

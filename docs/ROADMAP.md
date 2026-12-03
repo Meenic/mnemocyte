@@ -664,7 +664,9 @@ release, since the guide is read from `main`.
   their own migration tool can print 0005's SQL) and
   `feat/scope-key-expression-index`. `docs/migration-tools` follows.
 - **1.7.0 or later:** `feat/drop-old-key-index`, at least one minor after
-  0005 ships.
+  0005 ships (decision 111: 1.7.0).
+- **1.8.0 or later:** `chore/drop-key-race-retry`, at least one minor
+  after 0006 ships.
 
 - [x] `feat/neon-http-driver`: accept Neon's HTTP driver as `store`: the
   `neon()` function from `@neondatabase/serverless` 1.x and a Drizzle `db`
@@ -923,7 +925,7 @@ release, since the guide is read from `main`.
   Details and what was not run: [features/postgres.md](./features/postgres.md#the-migrate-runner),
   "Other tools run the printed SQL". The guide no longer says Atlas runs
   migrations in a transaction, which nothing here checked.
-- [ ] `feat/drop-old-key-index`: a migration drops the old
+- [x] `feat/drop-old-key-index`: a migration drops the old
   `NULLS NOT DISTINCT` key index that `feat/scope-key-expression-index`
   keeps for clients on the previous minor (decision 80), so writes
   maintain one key index again. Ship it at least one minor after the
@@ -941,6 +943,30 @@ release, since the guide is read from `main`.
   the release text gives drizzle-kit users the `DROP INDEX IF EXISTS` for
   a custom migration of their own; `generate --adapter drizzle` cannot
   write it.
+  Landed: `0006_drop_old_scope_key_index.sql` (decision 111), for 1.7.0.
+  Two changes to the plan: the drop is a `DO` block that drops the index
+  only in the memories table's schema, because a bare `DROP INDEX IF
+  EXISTS` follows `search_path` and could drop another installation's
+  index; and the `23505` retry and the old name in `isScopeKeyViolation`
+  stay one more minor, so a 1.7 client deployed before `migrate` keeps
+  the race fixed and maps key collisions to `"CONFLICT"`. The `42P10`
+  retry and `LEGACY_SCOPE_KEY_TARGET` are gone, and `42P10` now becomes
+  `"MIGRATION"`. The release text's lead-in
+  says to upgrade every process to 1.6 first; the changelog entry and the
+  guide name the `ACCESS EXCLUSIVE` lock, and the file sets no
+  `lock_timeout`. See
+  [features/postgres.md](./features/postgres.md#migrations), "0006 in
+  detail".
+- [ ] `chore/drop-key-race-retry`: remove what 1.7 keeps for a client on
+  a schema at 0005 (decision 111): the `23505` retry on
+  `LEGACY_SCOPE_KEY_INDEX` in `insertMemories`, the old name in
+  `isScopeKeyViolation`, and the race test in
+  `test/integration/migrate.test.ts`. Keep the constant where
+  `readCatalogState` and the `keyindex` bench phase still use it. Ship it
+  at least one minor after the release with 0006; a client of that
+  release on a schema at 0005 then loses a racing first `add` of a key
+  and reports key collisions on `update` as `"DB"`, so the release text
+  says to run `migrate` first.
 
 ## Memory intelligence
 

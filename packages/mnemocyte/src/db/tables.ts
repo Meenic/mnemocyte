@@ -105,19 +105,22 @@ export const DEFAULT_TABLES: PostgresTables = postgresTables(null);
 export const SCOPE_KEY_INDEX = "mnemocyte_memories_scope_key_expr_idx";
 
 /**
- * The `NULLS NOT DISTINCT` scope + key index of `0003`, which installations
- * upgraded through `0005` still have until a later migration drops it.
+ * The `NULLS NOT DISTINCT` scope + key index of `0003`, which `0006` drops.
+ * A schema at `0005` still has it.
  */
 export const LEGACY_SCOPE_KEY_INDEX = "mnemocyte_memories_scope_key_idx";
 
 /**
- * The scope + key index's name in the memories table's schema, for
+ * A scope + key index's name in the memories table's schema, for
  * `to_regclass`: an index lives in its table's schema.
  */
-export function scopeKeyIndexName(tables: PostgresTables): string {
+export function scopeKeyIndexName(
+	tables: PostgresTables,
+	index: string = SCOPE_KEY_INDEX,
+): string {
 	const prefix =
 		tables.schema === null ? "" : `${quoteIdentifier(tables.schema)}.`;
-	return `${prefix}${SCOPE_KEY_INDEX}`;
+	return `${prefix}${index}`;
 }
 
 /**

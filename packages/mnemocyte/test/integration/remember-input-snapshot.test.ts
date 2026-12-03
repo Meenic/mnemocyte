@@ -30,6 +30,7 @@ async function applyMigrations(sql: ReturnType<typeof postgres>) {
 		"0003_schema_v2.sql",
 		"0004_audit_memory_id.sql",
 		"0005_scope_key_expression_index.sql",
+		"0006_drop_old_scope_key_index.sql",
 	]) {
 		try {
 			await sql.unsafe(await readFile(resolve("migrations", file), "utf8"));

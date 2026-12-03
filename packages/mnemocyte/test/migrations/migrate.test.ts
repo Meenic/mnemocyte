@@ -117,6 +117,7 @@ function fakeDatabase(initial: Partial<FakeDatabaseState> = {}) {
 						scoped: level >= 3,
 						eventMemoryId: level >= 4,
 						scopeKeyExpressionIndex: level >= 5,
+						legacyScopeKeyIndex: level >= 3 && level < 6,
 					},
 				]);
 			}
@@ -249,7 +250,8 @@ describe("migrate", () => {
 		],
 		[3, MIGRATION_NAMES.slice(0, 4)],
 		[4, MIGRATION_NAMES.slice(0, 5)],
-		[5, MIGRATION_NAMES],
+		[5, MIGRATION_NAMES.slice(0, 6)],
+		[6, MIGRATION_NAMES],
 	])(
 		"adopts an untracked schema at migration %i and applies the rest",
 		async (level, adopted) => {
@@ -277,16 +279,21 @@ describe("migrate", () => {
 		const result = await migrate({ store: db.store });
 
 		expect(result).toEqual({
-			applied: ["0005_scope_key_expression_index"],
+			applied: [
+				"0005_scope_key_expression_index",
+				"0006_drop_old_scope_key_index",
+			],
 			adopted: [],
 			extensionCreated: false,
 			schemaCreated: false,
 		});
 		const steps = transactions(db.log);
-		expect(steps).toHaveLength(1);
-		const migration = MIGRATIONS[5];
-		expect(migration).toBeDefined();
-		expect(db.executed).toEqual(splitStatements(migration?.sql ?? ""));
+		expect(steps).toHaveLength(2);
+		expect(db.executed).toEqual(
+			MIGRATIONS.slice(5).flatMap((migration) =>
+				splitStatements(migration.sql),
+			),
+		);
 	});
 
 	test("does nothing when every migration is recorded", async () => {
@@ -355,6 +362,7 @@ describe("migrate", () => {
 				scoped: false,
 				eventMemoryId: false,
 				scopeKeyExpressionIndex: false,
+				legacyScopeKeyIndex: false,
 			},
 		});
 
@@ -697,7 +705,7 @@ describe("migrate({ dryRun })", () => {
 		},
 	);
 
-	test.each([0, 1, 2, 3, 4, 5])(
+	test.each([0, 1, 2, 3, 4, 5, 6])(
 		"predicts a real run on an untracked schema at migration %i",
 		async (level) => {
 			const real = fakeDatabase({ schemaLevel: level });
@@ -723,7 +731,8 @@ describe("migrate({ dryRun })", () => {
 	test.each([
 		[[0, 1, 2], MIGRATION_NAMES.slice(3)],
 		[[0, 1, 2, 3], MIGRATION_NAMES.slice(4)],
-		[[0, 1, 2, 3, 4], ["0005_scope_key_expression_index"]],
+		[[0, 1, 2, 3, 4], MIGRATION_NAMES.slice(5)],
+		[[0, 1, 2, 3, 4, 5], ["0006_drop_old_scope_key_index"]],
 		[ALL_VERSIONS, []],
 	])("lists pending tracked migrations after %o", async (tracked, applied) => {
 		await expect(
@@ -862,8 +871,8 @@ describe("bundled migrations", () => {
 		expect(renderInitialSchema(1536)).toContain(when);
 	});
 
-	// A fresh install has the new key index only; an upgraded one keeps the
-	// NULLS NOT DISTINCT index of 0003 next to it for a release (decision 80).
+	// A fresh install has the new key index only; 0006 drops 0003's from an
+	// upgraded one.
 	test("add the expression key index, which a fresh install has instead of the old one", () => {
 		const keyIndex = MIGRATIONS[5];
 
@@ -875,6 +884,16 @@ describe("bundled migrations", () => {
 		const fresh = splitStatements(renderInitialSchema(1536));
 		expect(fresh).toContain(statements[0]);
 		expect(fresh.join("\n")).not.toContain(LEGACY_SCOPE_KEY_INDEX);
+	});
+
+	test("drop 0003's key index in one guarded statement", () => {
+		const drop = MIGRATIONS[6];
+
+		expect(drop?.name).toBe("0006_drop_old_scope_key_index");
+		const statements = splitStatements(drop?.sql ?? "");
+		expect(statements).toHaveLength(1);
+		expect(statements[0]).toMatch(/^DO \$\$[\s\S]*END\n\$\$;$/);
+		expect(statements[0]).toContain(`'${LEGACY_SCOPE_KEY_INDEX}'`);
 	});
 
 	test("split into statements at the Drizzle breakpoints", () => {

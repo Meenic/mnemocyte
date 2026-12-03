@@ -99,7 +99,9 @@ const IMPORTANCE_LEVELS: readonly ImportanceLevel[] = [
 
 /**
  * Missing table, column, object or function: the schema is behind. `3F000`
- * is a missing schema, for a `schemaName` that was never migrated.
+ * is a missing schema, for a `schemaName` that was never migrated. `42P10`
+ * is an `ON CONFLICT` target no index matches: a keyed insert on a schema
+ * before `0005`.
  */
 const MIGRATION_ERROR_CODES = new Set([
 	"42P01",
@@ -107,6 +109,7 @@ const MIGRATION_ERROR_CODES = new Set([
 	"42704",
 	"42883",
 	"3F000",
+	"42P10",
 ]);
 /**
  * The fix the missing-schema error names. No runner prefix: the store does

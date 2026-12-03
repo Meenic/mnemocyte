@@ -197,13 +197,6 @@ function emptyMemoryStatsCounts(): MemoryStatsCounts {
 const SCOPE_KEY_TARGET = `(namespace, entity_id, coalesce(agent_id, ''), coalesce(session_id, ''), key)
 			WHERE key IS NOT NULL`;
 
-/**
- * The target of {@link LEGACY_SCOPE_KEY_INDEX}, for a schema `0005` has not
- * reached yet: Postgres rejects a target no index matches with `42P10`.
- */
-const LEGACY_SCOPE_KEY_TARGET = `(namespace, entity_id, agent_id, session_id, key)
-			WHERE key IS NOT NULL`;
-
 /** Columns a keyed `add` replaces on an existing row. */
 const UPSERT_REPLACED_COLUMNS = [
 	"content",
@@ -231,16 +224,13 @@ const UPSERT_REPLACED_COLUMNS = [
  * statement cannot update the same row twice, so callers pass distinct keys;
  * distinct keys also keep two chunks from touching the same row.
  *
- * A chunk without keys has no `ON CONFLICT`. A failed keyed insert rolled
- * back as a whole and runs once more:
- *
- * - `42P10` (no index matches the target): the schema is older than `0005`,
- *   so with {@link LEGACY_SCOPE_KEY_TARGET}.
- * - `23505` on {@link LEGACY_SCOPE_KEY_INDEX}: a concurrent insert of the
- *   same key committed first. Postgres checks a unique index that
- *   `ON CONFLICT` does not name with a plain unique check, so the race
- *   fails there instead of updating; the second attempt finds the row and
- *   updates it.
+ * A chunk without keys has no `ON CONFLICT`. A keyed insert that fails with
+ * `23505` on {@link LEGACY_SCOPE_KEY_INDEX}, which a schema at `0005` still
+ * has, rolled back as a whole and runs once more: a concurrent insert of
+ * the same key committed first, and Postgres checks a unique index that
+ * `ON CONFLICT` does not name with a plain unique check, so the race fails
+ * there instead of updating. The second attempt finds the row and updates
+ * it.
  */
 export async function insertMemories(
 	db: SqlExecutor,
@@ -263,7 +253,7 @@ export async function insertMemories(
 		auditEventIds === undefined
 			? undefined
 			: chunk(auditEventIds, INSERT_CHUNK_ROWS);
-	const run = (target: string) =>
+	const run = () =>
 		runAtomically(
 			db,
 			chunk(rows, INSERT_CHUNK_ROWS).map((part, index) =>
@@ -271,7 +261,6 @@ export async function insertMemories(
 					tables,
 					part,
 					vectorType,
-					target,
 					eventIdChunks?.[index],
 				),
 			),
@@ -279,18 +268,14 @@ export async function insertMemories(
 		);
 	let results: Record<string, unknown>[][];
 	try {
-		results = await run(SCOPE_KEY_TARGET);
+		results = await run();
 	} catch (error) {
-		if (!rows.some((row) => row.key !== null)) {
-			throw error;
-		}
-		if (postgresErrorCode(error) === "42P10") {
-			results = await run(LEGACY_SCOPE_KEY_TARGET);
-		} else if (
+		if (
+			rows.some((row) => row.key !== null) &&
 			postgresErrorCode(error) === "23505" &&
 			postgresConstraintName(error) === LEGACY_SCOPE_KEY_INDEX
 		) {
-			results = await run(SCOPE_KEY_TARGET);
+			results = await run();
 		} else {
 			throw error;
 		}
@@ -300,7 +285,8 @@ export async function insertMemories(
 }
 
 /**
- * One chunk's `INSERT`, with `ON CONFLICT` on `target` when a row has a key.
+ * One chunk's `INSERT`, with `ON CONFLICT` on {@link SCOPE_KEY_TARGET} when a
+ * row has a key.
  * With `eventIds` (one per row), a data-modifying `WITH` also writes each
  * row's audit event from the insert's
  * `RETURNING`, in the same statement: `memory.created` when the returned id
@@ -311,7 +297,6 @@ function insertMemoriesStatement(
 	tables: PostgresTables,
 	rows: readonly NewMemoryRow[],
 	vectorType: VectorType,
-	target: string,
 	eventIds?: readonly string[],
 ): SqlStatement {
 	const params = createSqlParams();
@@ -354,7 +339,7 @@ function insertMemoriesStatement(
 		VALUES ${tuples.join(",\n")}${
 			rows.some((row) => row.key !== null)
 				? `
-		ON CONFLICT ${target}
+		ON CONFLICT ${SCOPE_KEY_TARGET}
 			DO UPDATE SET ${replaced}`
 				: ""
 		}
@@ -518,9 +503,9 @@ export interface UpdateMemoryInput {
 }
 
 /**
- * Whether a driver error is a key collision on either scope + key index.
- * While both exist, Postgres checks them in OID order and reports the
- * older one.
+ * Whether a driver error is a key collision on either scope + key index. On
+ * a schema at `0005`, which has both, Postgres checks them in OID order and
+ * reports the older one.
  */
 export function isScopeKeyViolation(error: unknown): boolean {
 	if (

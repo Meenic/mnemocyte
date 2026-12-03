@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const CLI = resolve("dist/cli.mjs");
 const ALL_MIGRATIONS =
-	"0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model, 0003_schema_v2, 0004_audit_memory_id, 0005_scope_key_expression_index";
+	"0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model, 0003_schema_v2, 0004_audit_memory_id, 0005_scope_key_expression_index, 0006_drop_old_scope_key_index";
 
 interface CliRun {
 	code: number;
@@ -579,7 +579,7 @@ describe("mnemocyte bin", { timeout: 60_000 }, () => {
 		expect(checked.stderr).toBe("");
 		expect(checked.code).toBe(0);
 		expect(checked.stdout).toMatch(/pgvector {4}0\.\d+\.\d+/);
-		expect(checked.stdout).toContain("migrations  6 of 6 applied");
+		expect(checked.stdout).toContain("migrations  7 of 7 applied");
 		expect(checked.stdout).toContain("dimensions  8 (vector)");
 		expect(checked.stdout).toContain("model       not recorded yet");
 		expect(checked.stdout.trimEnd().endsWith("ok")).toBe(true);

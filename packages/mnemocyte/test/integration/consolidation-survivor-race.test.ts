@@ -61,6 +61,7 @@ async function runPostgresRaceScenario(url: string) {
 	await applyMigration(admin, "0003_schema_v2.sql", ["42701"]);
 	await applyMigration(admin, "0004_audit_memory_id.sql", ["42701"]);
 	await applyMigration(admin, "0005_scope_key_expression_index.sql", ["42P07"]);
+	await applyMigration(admin, "0006_drop_old_scope_key_index.sql", []);
 
 	const config: MemoryConfig = {
 		embedder: {

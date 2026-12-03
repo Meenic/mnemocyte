@@ -12,6 +12,38 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Schema
+
+- **`0006_drop_old_scope_key_index.sql` drops the key index 1.5 uses, so
+  upgrade every process to 1.6 before it runs; after `mnemocyte generate
+  --adapter drizzle`, `drizzle-kit generate` writes nothing, and it
+  rewrites no table and drops no column.** The old index is
+  `mnemocyte_memories_scope_key_idx`; after the migration, every 1.5 `add`
+  throws `"DB"`, caused by "there is no unique or exclusion constraint
+  matching the ON CONFLICT specification". Coming from 1.5 or earlier, deploy 1.6 and run
+  its migration first. The drop is quick, but it takes an `ACCESS
+  EXCLUSIVE` lock on `mnemocyte_memories`: it waits for running queries,
+  and reads and writes that arrive meanwhile wait behind it, so run it at a
+  quiet time if long queries use that table. 1.6 keeps working after it
+  and 1.7 before it. If you set up drizzle-kit before 1.6, your custom
+  migration created the old index, which drizzle-kit does not know; drop
+  it in a custom migration of your own, with your schema name in front
+  if the tables have one (until then `mnemocyte check` lists 0006 as
+  pending):
+
+  ```sql
+  DROP INDEX IF EXISTS "mnemocyte_memories_scope_key_idx";
+  ```
+
+  ([upgrading](docs/guide/upgrading.md#16--17))
+
+### Changed
+
+- **A keyed `add` needs migration 0005.** 1.6 retried a keyed `add` the
+  way 1.5 wrote it when the database had no 0005 index yet; 1.7 does not,
+  so on a database still at 1.5's schema its keyed `add`s throw
+  `"MIGRATION"` (`SCHEMA_MISSING`) until `mnemocyte migrate` runs.
+
 ## [1.6.0] - 2026-12-03
 
 The sixth minor release, for apps whose tables a migration tool manages:

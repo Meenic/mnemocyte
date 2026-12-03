@@ -202,6 +202,27 @@ CREATE INDEX "mnemocyte_events_memory_idx" ON "mnemocyte_events" USING btree ("m
 		sql: `CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_expr_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id",coalesce("agent_id", ''),coalesce("session_id", ''),"key") WHERE "key" IS NOT NULL;
 `,
 	},
+	{
+		version: 6,
+		name: "0006_drop_old_scope_key_index",
+		sql: `DO $$
+DECLARE
+	-- 0003's key index, in the schema of the memories table this
+	-- installation resolves to; an index lives in its table's schema.
+	old_index text := (
+		SELECT format('%I.%I', n.nspname, 'mnemocyte_memories_scope_key_idx')
+		FROM pg_catalog.pg_class c
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.oid = '"mnemocyte_memories"'::regclass
+	);
+BEGIN
+	IF to_regclass(old_index) IS NOT NULL THEN
+		EXECUTE 'DROP INDEX ' || old_index;
+	END IF;
+END
+$$;
+`,
+	},
 ];
 
 /** `migrations/0000_initial.sql.template`: the final schema of every migration above. */

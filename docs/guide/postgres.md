@@ -108,7 +108,7 @@ return, and changes nothing:
 
 ```ts
 const plan = await migrate({ memory, createExtension: true, dryRun: true });
-// { applied: ["0005_scope_key_expression_index"], adopted: [], extensionCreated: false }
+// { applied: ["0006_drop_old_scope_key_index"], adopted: [], extensionCreated: false }
 ```
 
 It throws the errors a real run would throw before its first change: a
@@ -377,9 +377,22 @@ From then on, drizzle-kit manages these tables:
 - **Upgrading from 1.5,** `drizzle-kit generate` writes one
   `CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_expr_idx"`; it
   rewrites no table. Writes to `mnemocyte_memories` wait while it builds
-  (about 1.6 s per million keyed memories). Keep the custom migration that
-  created `mnemocyte_memories_scope_key_idx`: 1.5 instances still use it
-  during the deploy, and a later release drops it.
+  (about 1.6 s per million keyed memories).
+- **Upgrading from 1.6 to 1.7,** `drizzle-kit generate` writes nothing. If
+  you set up drizzle-kit before 1.6, your custom migration created
+  `mnemocyte_memories_scope_key_idx`, which drizzle-kit does not know, so
+  drop it in a new custom migration once every process runs 1.6 or later
+  (put your schema name in front of it if the tables have one). Until
+  then `mnemocyte check` lists `0006_drop_old_scope_key_index` as pending;
+  don't run `mnemocyte migrate` for it:
+
+  ```sql
+  DROP INDEX IF EXISTS "mnemocyte_memories_scope_key_idx";
+  ```
+
+  The drop is quick, but it waits for running queries on
+  `mnemocyte_memories`, and reads and writes that arrive meanwhile wait
+  behind it.
 - **To change the [keyword search language](#keyword-search-language),**
   run `generate` with the new `--text-search-config` (it is the only time
   the flag is needed), then
@@ -638,14 +651,15 @@ see [after a Mnemocyte upgrade](#manage-the-tables-with-drizzle-kit).
 
 | Installed version | Apply, in order |
 |---|---|
-| 0.1.x | `0001_add_mnemocyte_meta.sql`, `0002_add_embedding_model.sql`, `0003_schema_v2.sql`, `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql` |
-| 0.2.x, 0.3.x | `0002_add_embedding_model.sql`, `0003_schema_v2.sql`, `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql` |
-| 0.4.x, 0.5.x | `0003_schema_v2.sql`, `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql` |
-| 0.6.x to 1.0.x | `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql` |
-| 1.1.x to 1.5.x | `0005_scope_key_expression_index.sql` |
+| 0.1.x | `0001_add_mnemocyte_meta.sql`, `0002_add_embedding_model.sql`, `0003_schema_v2.sql`, `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql`, `0006_drop_old_scope_key_index.sql` |
+| 0.2.x, 0.3.x | `0002_add_embedding_model.sql`, `0003_schema_v2.sql`, `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql`, `0006_drop_old_scope_key_index.sql` |
+| 0.4.x, 0.5.x | `0003_schema_v2.sql`, `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql`, `0006_drop_old_scope_key_index.sql` |
+| 0.6.x to 1.0.x | `0004_audit_memory_id.sql`, `0005_scope_key_expression_index.sql`, `0006_drop_old_scope_key_index.sql` |
+| 1.1.x to 1.5.x | `0005_scope_key_expression_index.sql`, `0006_drop_old_scope_key_index.sql` |
+| 1.6.x | `0006_drop_old_scope_key_index.sql` |
 
 ```bash
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f node_modules/mnemocyte/migrations/0005_scope_key_expression_index.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f node_modules/mnemocyte/migrations/0006_drop_old_scope_key_index.sql
 ```
 
 Installations from 0.1.x stay at 1536 dimensions. Changing the dimension of
@@ -671,6 +685,14 @@ for keys. Searches and reads go on, but writes to `mnemocyte_memories`
 wait while it builds: about 1.6 s for 1,000,000 memories that all have a key,
 less with fewer keys. The app keeps working before and after it, in either
 deploy order (see [upgrading](./upgrading.md#15--16)).
+
+`0006_drop_old_scope_key_index.sql` (1.7) drops the key index that 1.5
+uses, so upgrade every process to 1.6 or later before it runs; 1.5's
+`add` fails after it. The drop takes an `ACCESS EXCLUSIVE` lock: it is
+quick, but it waits for running queries on `mnemocyte_memories` to finish,
+and reads and writes that arrive meanwhile wait behind it. If a long query
+might hold it up, run it at a quiet time. 1.6 and 1.7 keep working before
+and after it (see [upgrading](./upgrading.md#16--17)).
 
 ## One embedding model per installation
 

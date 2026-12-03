@@ -5,6 +5,7 @@ import type { MigrateResult } from "../../types.js";
 import { postgresErrorCode } from "../errors.js";
 import {
 	DEFAULT_TABLES,
+	LEGACY_SCOPE_KEY_INDEX,
 	type PostgresTables,
 	quoteIdentifier,
 	regclass,
@@ -96,6 +97,7 @@ export interface CatalogState {
 	scoped: boolean;
 	eventMemoryId: boolean;
 	scopeKeyExpressionIndex: boolean;
+	legacyScopeKeyIndex: boolean;
 }
 
 /**
@@ -163,7 +165,8 @@ export function renderInitialSchema(
  * tables. Each migration leaves an object the previous one lacks: `0001`
  * creates `mnemocyte_meta`, `0002` adds its `embedding_model`, `0003` adds
  * `mnemocyte_memories.namespace`, `0004` adds `mnemocyte_events.memory_id`,
- * `0005` adds the scope + key expression index.
+ * `0005` adds the scope + key expression index, `0006` drops `0003`'s key
+ * index next to it.
  */
 export function installedVersion(state: CatalogState): number {
 	const {
@@ -174,6 +177,7 @@ export function installedVersion(state: CatalogState): number {
 		scoped,
 		eventMemoryId,
 		scopeKeyExpressionIndex,
+		legacyScopeKeyIndex,
 	} = state;
 	if (!memories && !events && !meta) {
 		return -1;
@@ -185,7 +189,8 @@ export function installedVersion(state: CatalogState): number {
 			if (meta && metaModel && !scoped) return 2;
 			if (meta && metaModel && scoped) return 3;
 		} else if (meta && metaModel && scoped && eventMemoryId) {
-			return scopeKeyExpressionIndex ? 5 : 4;
+			if (!scopeKeyExpressionIndex) return 4;
+			return legacyScopeKeyIndex ? 5 : 6;
 		}
 	}
 	throw new MnemocyteError({
@@ -226,7 +231,8 @@ export async function readCatalogState(
 					AND attname = 'memory_id'
 					AND NOT attisdropped
 			) AS "eventMemoryId",
-			${regclass(scopeKeyIndexName(tables))} IS NOT NULL AS "scopeKeyExpressionIndex"`,
+			${regclass(scopeKeyIndexName(tables))} IS NOT NULL AS "scopeKeyExpressionIndex",
+			${regclass(scopeKeyIndexName(tables, LEGACY_SCOPE_KEY_INDEX))} IS NOT NULL AS "legacyScopeKeyIndex"`,
 		[],
 		options,
 	);

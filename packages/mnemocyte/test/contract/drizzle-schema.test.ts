@@ -122,9 +122,17 @@ const KEY_INDEX_SQL = `CREATE UNIQUE INDEX "${SCOPE_KEY_INDEX}" ON "mnemocyte_me
 
 const RELEASE_1_5_0 = {
 	schema: "drizzle-schema-1.5.0.ts.txt",
-	keyIndex:
-		'CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;',
+	keyIndex: `CREATE UNIQUE INDEX "${LEGACY_SCOPE_KEY_INDEX}" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;`,
 };
+
+/** The file 1.6.0's `generate --adapter drizzle --dimensions 1536` wrote. */
+const RELEASE_1_6_0_SCHEMA = "drizzle-schema-1.6.0.ts.txt";
+
+/**
+ * The custom migration 0006's `### Schema` entry gives drizzle-kit users:
+ * drizzle-kit never knew 0003's index, so it cannot drop it.
+ */
+const DROP_OLD_KEY_INDEX_SQL = `DROP INDEX IF EXISTS "${LEGACY_SCOPE_KEY_INDEX}";`;
 
 async function installWithMigrate(db: PGlite, variant: Variant) {
 	await migrate({
@@ -338,7 +346,7 @@ describe("generate --adapter drizzle through drizzle-kit (PGlite)", () => {
 
 	// The statements of 0005's ### Schema entry in the changelog: what a 1.5
 	// installation's next drizzle-kit generate writes after mnemocyte
-	// generate.
+	// generate. Then 0006's custom migration drops the old index.
 	test("the 1.5.0 schema file upgrades to the expression key index", async () => {
 		const variant: Variant = { dimensions: 1536 };
 		const kit = await createDb();
@@ -370,22 +378,26 @@ describe("generate --adapter drizzle through drizzle-kit (PGlite)", () => {
 		await installWithMigrate(fresh, variant);
 		await firstUse(kit, variant);
 		await firstUse(fresh, variant);
-		const upgraded = await readCatalog(kit, "public");
 		// drizzle-kit never knew the custom migration's index, so it stays
-		// until a later Mnemocyte migration drops it (decision 80).
-		expect(upgraded.indexes).toContainEqual({
+		// until the custom migration of 0006 drops it.
+		expect((await readCatalog(kit, "public")).indexes).toContainEqual({
 			table: "mnemocyte_memories",
 			name: LEGACY_SCOPE_KEY_INDEX,
 			definition: expect.stringContaining("NULLS NOT DISTINCT"),
 		});
-		expect({
-			...upgraded,
-			indexes: upgraded.indexes.filter(
-				(index) => (index as { name: string }).name !== LEGACY_SCOPE_KEY_INDEX,
-			),
-		}).toEqual(await readCatalog(fresh, "public"));
+		// check reads it as level 5 until then.
+		const pending = async () =>
+			(await inspectPostgresInstallation(toSqlExecutor(kit))).migrations;
+		expect(await pending()).toMatchObject({
+			state: "untracked",
+			pending: ["0006_drop_old_scope_key_index"],
+		});
+		await kit.exec(DROP_OLD_KEY_INDEX_SQL);
+		expect(await pending()).toMatchObject({ pending: [] });
+		expect(await readCatalog(kit, "public")).toEqual(
+			await readCatalog(fresh, "public"),
+		);
 
-		// Keyed writes take the new index as their arbiter with both in place.
 		const memory = createMemory({
 			store: kit,
 			embedder: unitEmbedder(variant.dimensions),
@@ -405,6 +417,21 @@ describe("generate --adapter drizzle through drizzle-kit (PGlite)", () => {
 				"coffee",
 			);
 		}
+	});
+
+	// 0006's ### Schema entry: drizzle-kit has nothing to write, because
+	// 1.6's schema file already declared only the new key index.
+	test("the 1.6.0 schema file needs no drizzle-kit migration", async () => {
+		const released = generateDrizzleJson(
+			await importSchema(
+				await readFile(new URL(RELEASE_1_6_0_SCHEMA, import.meta.url), "utf8"),
+			),
+		);
+		const current = generateDrizzleJson(
+			(await loadSchema({ dimensions: 1536 })).module,
+			released.id,
+		);
+		expect(await generateMigration(released, current)).toEqual([]);
 	});
 
 	// Why the guide says not to push these tables: drizzle-kit 0.31 reads an

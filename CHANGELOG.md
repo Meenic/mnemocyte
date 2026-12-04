@@ -12,6 +12,12 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-04
+
+The seventh minor release finishes the key index swap that 1.6 started:
+migration 0006 drops the scope key index 1.5 used, so upgrade every
+process to 1.6 before it runs. A keyed `add` now needs migration 0005.
+
 ### Schema
 
 - **`0006_drop_old_scope_key_index.sql` drops the key index 1.5 uses, so
@@ -1946,7 +1952,8 @@ coherent surface.
 
 - Initial project setup.
 
-[Unreleased]: https://github.com/Meenic/mnemocyte/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/Meenic/mnemocyte/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/Meenic/mnemocyte/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Meenic/mnemocyte/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/Meenic/mnemocyte/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Meenic/mnemocyte/compare/v1.3.0...v1.4.0

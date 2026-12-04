@@ -119,11 +119,11 @@ RETURNING …
   one fails with `42P10`, reported as `"MIGRATION"`
   ([postgres.md](./postgres.md#migrations)).
 - `ON CONFLICT DO UPDATE` guarantees an insert or an update for each row even
-  under concurrency, so parallel adds with one key end in one row. The
-  integration test runs five at once. On a schema at `0005`, where
-  `0003`'s index still exists next to `0005`'s, the race fails on the index
-  `ON CONFLICT` does not name (`23505`) and the client retries the insert
-  once
+  under concurrency, so parallel adds with one key end in one row.
+  `test/integration/scoped-api.test.ts` runs five at once. On a schema at
+  `0005`, where `0003`'s index still exists next to `0005`'s, the race
+  fails on the index `ON CONFLICT` does not name (`23505`, a `"DB"`
+  error), so run `migrate` before deploying 1.8, which no longer retries
   ([postgres.md](./postgres.md#migrations)).
 - One statement may not update the same row twice (a cardinality violation),
   so `assertDistinctKeys` rejects a repeated key in one `addMany` with
@@ -240,9 +240,11 @@ three memories over microseconds within one millisecond.
 embedding compatibility and embeds the new text first; the patch then goes
 to the store as one `UPDATE … WHERE <visibility> AND id = $ RETURNING …`, so
 the content and its embedding always change together. Tags are normalized as
-on `add`. A new key that collides fails with SQLSTATE `23505` on a scope +
-key index (`0003`'s on a schema at `0005`, which has both, else `0005`'s), mapped to
-`"CONFLICT"`; the in-memory store checks the same before writing. No visible row: `null`, then
+on `add`. A new key that collides fails with SQLSTATE `23505` on
+`mnemocyte_memories_scope_key_expr_idx`, mapped to `"CONFLICT"`; the
+in-memory store checks the same before writing. On an upgraded schema at
+`0005`, which still has `0003`'s index, Postgres names that one instead and
+the error stays `"DB"`. No visible row: `null`, then
 `"NOT_FOUND"`. The audit event `memory.updated` lists the changed field
 names.
 

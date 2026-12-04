@@ -24,11 +24,7 @@ import {
 } from "../rows.js";
 import { postgresScope } from "../scope.js";
 import { createSqlParams, type SqlParams, sqlUuidV7 } from "../sql.js";
-import {
-	LEGACY_SCOPE_KEY_INDEX,
-	type PostgresTables,
-	SCOPE_KEY_INDEX,
-} from "../tables.js";
+import { type PostgresTables, SCOPE_KEY_INDEX } from "../tables.js";
 import { formatVector } from "../vector.js";
 
 export interface MemoryFilter {
@@ -222,15 +218,8 @@ const UPSERT_REPLACED_COLUMNS = [
  * link, and takes everything else from the new row. `ON CONFLICT DO UPDATE`
  * guarantees an insert or an update for each row even under concurrency. One
  * statement cannot update the same row twice, so callers pass distinct keys;
- * distinct keys also keep two chunks from touching the same row.
- *
- * A chunk without keys has no `ON CONFLICT`. A keyed insert that fails with
- * `23505` on {@link LEGACY_SCOPE_KEY_INDEX}, which a schema at `0005` still
- * has, rolled back as a whole and runs once more: a concurrent insert of
- * the same key committed first, and Postgres checks a unique index that
- * `ON CONFLICT` does not name with a plain unique check, so the race fails
- * there instead of updating. The second attempt finds the row and updates
- * it.
+ * distinct keys also keep two chunks from touching the same row. A chunk
+ * without keys has no `ON CONFLICT`.
  */
 export async function insertMemories(
 	db: SqlExecutor,
@@ -253,33 +242,13 @@ export async function insertMemories(
 		auditEventIds === undefined
 			? undefined
 			: chunk(auditEventIds, INSERT_CHUNK_ROWS);
-	const run = () =>
-		runAtomically(
-			db,
-			chunk(rows, INSERT_CHUNK_ROWS).map((part, index) =>
-				insertMemoriesStatement(
-					tables,
-					part,
-					vectorType,
-					eventIdChunks?.[index],
-				),
-			),
-			signal ? { signal } : undefined,
-		);
-	let results: Record<string, unknown>[][];
-	try {
-		results = await run();
-	} catch (error) {
-		if (
-			rows.some((row) => row.key !== null) &&
-			postgresErrorCode(error) === "23505" &&
-			postgresConstraintName(error) === LEGACY_SCOPE_KEY_INDEX
-		) {
-			results = await run();
-		} else {
-			throw error;
-		}
-	}
+	const results = await runAtomically(
+		db,
+		chunk(rows, INSERT_CHUNK_ROWS).map((part, index) =>
+			insertMemoriesStatement(tables, part, vectorType, eventIdChunks?.[index]),
+		),
+		signal ? { signal } : undefined,
+	);
 	// Each statement returns RawMemoryRow objects (RETURNING MEMORY_COLUMNS).
 	return results.flat().map((row) => toMemoryRow(row as RawMemoryRow));
 }
@@ -502,22 +471,12 @@ export interface UpdateMemoryInput {
 	audit?: { eventId: string; fields: readonly string[] };
 }
 
-/**
- * Whether a driver error is a key collision on either scope + key index. On
- * a schema at `0005`, which has both, Postgres checks them in OID order and
- * reports the older one.
- */
+/** Whether a driver error is a key collision on {@link SCOPE_KEY_INDEX}. */
 export function isScopeKeyViolation(error: unknown): boolean {
-	if (
-		typeof error !== "object" ||
-		error === null ||
-		!("code" in error) ||
-		error.code !== "23505"
-	) {
-		return false;
-	}
-	const name = postgresConstraintName(error);
-	return name === SCOPE_KEY_INDEX || name === LEGACY_SCOPE_KEY_INDEX;
+	return (
+		postgresErrorCode(error) === "23505" &&
+		postgresConstraintName(error) === SCOPE_KEY_INDEX
+	);
 }
 
 /**

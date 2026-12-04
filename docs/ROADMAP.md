@@ -666,7 +666,7 @@ release, since the guide is read from `main`.
 - **1.7.0 or later:** `feat/drop-old-key-index`, at least one minor after
   0005 ships (decision 111: 1.7.0).
 - **1.8.0 or later:** `chore/drop-key-race-retry`, at least one minor
-  after 0006 ships.
+  after 0006 ships (decided 2026-12-04: 1.8.0).
 
 - [x] `feat/neon-http-driver`: accept Neon's HTTP driver as `store`: the
   `neon()` function from `@neondatabase/serverless` 1.x and a Drizzle `db`
@@ -957,7 +957,7 @@ release, since the guide is read from `main`.
   `lock_timeout`. See
   [features/postgres.md](./features/postgres.md#migrations), "0006 in
   detail".
-- [ ] `chore/drop-key-race-retry`: remove what 1.7 keeps for a client on
+- [x] `chore/drop-key-race-retry`: remove what 1.7 keeps for a client on
   a schema at 0005 (decision 111): the `23505` retry on
   `LEGACY_SCOPE_KEY_INDEX` in `insertMemories`, the old name in
   `isScopeKeyViolation`, and the race test in
@@ -967,6 +967,13 @@ release, since the guide is read from `main`.
   release on a schema at 0005 then loses a racing first `add` of a key
   and reports key collisions on `update` as `"DB"`, so the release text
   says to run `migrate` first.
+  Landed: for 1.8.0 (decision 111's note). `isScopeKeyViolation` matches
+  `0005`'s index only, and the changelog entry's lead-in says to run
+  `migrate` before deploying. The race test was deleted, not moved:
+  `test/integration/scoped-api.test.ts` already runs five concurrent first
+  adds of one key on a migrated schema. See
+  [features/postgres.md](./features/postgres.md#migrations), "0005 in
+  detail".
 
 ## Memory intelligence
 

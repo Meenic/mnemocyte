@@ -398,3 +398,15 @@ key index 1.5 used.
   drizzle-kit before 1.6, drop the old index in a custom migration of
   your own (`mnemocyte check` lists 0006 as pending until you do); see
   [manage the tables with drizzle-kit](./postgres.md#manage-the-tables-with-drizzle-kit).
+
+## 1.7 → 1.8
+
+Your code keeps working, and there is no new migration.
+
+- **Run `mnemocyte migrate` before you deploy 1.8.** 1.8 expects migration
+  0006, which 1.7 shipped. On a database upgraded from 1.5 or earlier
+  that has not run 0006 yet, two processes that add the same new key in
+  the same scope at the same moment can make the second throw `"DB"`
+  instead of updating the first, and an `update` to a key another memory
+  uses throws `"DB"` instead of `"CONFLICT"`. 1.7 handled both on such a
+  database; 1.8 does not. 1.6 and 1.7 keep working after the migration.

@@ -289,12 +289,14 @@ order, with no gap from `0000`; there is no journal.
   with `23505`, while the one it names takes the speculative insertion
   that turns the conflict into an update. Five concurrent first adds of
   one key, 500 rounds on Postgres 18 (2026-12-03): 488 rounds lost a write
-  without a retry; with this release's retry, 0 in 1,000; 1.5's own
+  without a retry; with 1.6's retry, 0 in 1,000; 1.5's own
   insert, 365 (23505 on `0005`'s index, plus 21 deadlocks `40P01`); with
-  `0005`'s index alone, 0. So a keyed insert that fails with `23505` on
-  `0003`'s index runs once more with the same target and updates the row
-  the other insert committed. 1.5 clients have no retry; the race ends
-  when `0006` drops the old index.
+  `0005`'s index alone, 0. So 1.6 and 1.7 ran a keyed insert that failed
+  with `23505` on `0003`'s index once more with the same target, which
+  updated the row the other insert committed. 1.5 clients have no retry,
+  and 1.8 removed it (decision 111), so on a schema at `0005` a racing
+  keyed `add` of either throws `"DB"`; the race ends when `0006` drops the
+  old index.
 - A 1.6 client on a schema before `0005` still writes (decision 110): an
   insert without keys has no `ON CONFLICT`, and a keyed insert that fails
   with `42P10` (no index matches its target) runs once more with `0003`'s
@@ -303,14 +305,14 @@ order, with no gap from `0000`; there is no journal.
   [errors](#errors)). When the store's client is itself an open
   transaction of the app, the `42P10` (or the `23505` above) aborts it and
   the retry fails too.
-- `update` reports a key collision on either index as `"CONFLICT"`
-  (`KEY_IN_USE`): Postgres checks indexes in OID order and names the older
-  one while both exist.
+- `update` reports a key collision on `0005`'s index as `"CONFLICT"`
+  (`KEY_IN_USE`). Postgres checks indexes in OID order and names the older
+  one while both exist; 1.6 and 1.7 mapped that name too, and 1.8 reports
+  it as `"DB"`.
 - A second run fails at once with `42P07` (the index exists) and changes
   nothing.
-- Tests: `test/integration/migrate.test.ts` runs 30 rounds of four
-  concurrent first adds of one key with both indexes (it fails at once
-  without the `23505` retry). `test/contract/drizzle-schema.test.ts`
+- Tests: `test/integration/scoped-api.test.ts` runs five concurrent first
+  adds of one key on a migrated schema. `test/contract/drizzle-schema.test.ts`
   upgrades the 1.5.0 schema file.
 
 `0006` in detail (decisions 80 and 111):
@@ -336,7 +338,9 @@ order, with no gap from `0000`; there is no journal.
 - A 1.7 client keeps the `23505` retry and the old name in
   `isScopeKeyViolation`, so it keeps writing and reports key collisions as
   `"CONFLICT"` on a schema at `0005`, before `migrate` runs (decision 111).
-  Both do nothing once `0006` ran; a later minor removes them.
+  Both do nothing once `0006` ran, and 1.8 removed them: on a schema at
+  `0005`, a 1.8 client's racing first `add` of a key and its `update` key
+  collisions throw `"DB"`.
 - `installedVersion` reads level 6 from `0005`'s index without `0003`'s,
   so a schema installed untracked from 1.6's `fresh-install.sql` or
   `mnemocyte sql` adopts `0006` too, which changes nothing there.
@@ -1277,6 +1281,8 @@ ids) use the same trick.
   README's links.
 - A `23503` foreign-key violation on the `superseded_by` constraint during a
   delete becomes `"CONFLICT"`.
+- A `23505` unique violation on `mnemocyte_memories_scope_key_expr_idx`
+  during an `update` becomes `"CONFLICT"` (`KEY_IN_USE`).
 - Everything else becomes `"DB"` with the driver error as `cause`.
 
 ## Cancellation

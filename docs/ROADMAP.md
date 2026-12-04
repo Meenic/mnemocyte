@@ -975,6 +975,57 @@ release, since the guide is read from `main`.
   [features/postgres.md](./features/postgres.md#migrations), "0005 in
   detail".
 
+## Docs trim
+
+Planned on 2026-12-04. A session reads AGENTS.md, this file,
+DEVELOPMENT.md and ARCHITECTURE.md before it starts, about 52,000 words,
+and most of it is history: finished items are about 830 of this file's
+1,231 lines, and the decision log about 23,800 of ARCHITECTURE.md's
+26,000 words. These items come before the memory intelligence queue.
+Docs items need no release and no changelog entry, as
+`docs/migration-tools` had neither. Each PR reports the sizes before and
+after.
+
+- [ ] `docs/trim-roadmap`: replace the finished sections with one "Done"
+  paragraph that links this file at the latest release tag, as the top of
+  the file does for the queue before 1.0 (`v1.0.1`). Keep the open items,
+  the background of "Memory intelligence", "Site" and "Later". Before
+  removing a Landed note, check that its finding is in a decision or a
+  features doc and move it there if not (for example "Two changes to the
+  plan" on `feat/drop-old-key-index`). Add a rule to AGENTS.md: when a
+  release ships, its finished items leave this file the same way.
+  Choice: remove finished items and link the tag (recommended), or keep
+  one line per item.
+- [ ] `docs/split-decisions`: move the decision log out of
+  ARCHITECTURE.md, which keeps the target design (its first 308 lines,
+  about 2,200 words). Numbers and text stay, so a bare "decision N"
+  keeps working. Update what names ARCHITECTURE.md as the home of the
+  decisions: AGENTS.md ("Read before starting work", where sessions then
+  read the design and the decisions their item names, "How we work" and
+  "Documentation"), the `ARCHITECTURE.md#decisions` link in
+  `docs/features/ai-sdk.md`, `apps/site/design/BRIEF.md`, and the
+  "ARCHITECTURE decision N" comments in
+  `packages/loader/src/env-files.ts` and, in `packages/mnemocyte/src/`,
+  `cli/direct.ts`, `cli/init-app.ts` and `sql/detect.ts`. Remove the
+  15 "decision N" references from code comments in `packages/*/src`
+  too, since rationale belongs in the docs. Choice: one
+  `docs/DECISIONS.md` (recommended: one move, nothing renamed) or one
+  file per decision, as Backstage
+  (`docs/architecture-decisions/adr001-add-adr-log.md`) and adr-tools
+  (`doc/adr` by default) do.
+- [ ] `docs/trim-features`: `docs/features/*.md` describe what the code
+  does now. Release-by-release history, such as which versions mapped
+  which key index name, moves to the changelog or a decision, and a line
+  links to it. One pass per large file, starting with `postgres.md`
+  (12,000 words) and `cli.md` (6,500). Add the rule to AGENTS.md's
+  "Documentation".
+- [ ] `docs/trim-guides`: a pass over `docs/guide/` in the style
+  AGENTS.md's "Documentation" asks for. For example, about 155 of
+  `getting-started.md`'s 430 lines cover node-postgres, Drizzle, PGlite
+  and a prototype without a database; `guide/postgres.md` already covers
+  the three drivers, so getting started can keep one path and link the
+  rest. `api.md` is reference and stays long.
+
 ## Memory intelligence
 
 Planned on 2026-11-23 from a comparison with mem0, Mastra, Zep and
@@ -1229,3 +1280,6 @@ Not queued. Each one comes back as an item when its condition holds.
   about one person or thing gathered across memories, and the items
   above do not fix them. mem0's open-source SDK also boosts search
   results by shared entities without a graph database.
+- Splitting DEVELOPMENT.md (13,700 words) into testing, CI and releasing
+  pages, if sessions still read more of it than their item needs after
+  the docs trim.

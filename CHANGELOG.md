@@ -12,6 +12,12 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-04
+
+The eighth minor release removes what 1.7 kept for databases upgraded
+from 1.5 or earlier that had not run migration 0006 yet, so run
+`mnemocyte migrate` before you deploy it.
+
 ### Changed
 
 - **Run `mnemocyte migrate` before you deploy this release: it expects
@@ -1965,7 +1971,8 @@ coherent surface.
 
 - Initial project setup.
 
-[Unreleased]: https://github.com/Meenic/mnemocyte/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/Meenic/mnemocyte/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/Meenic/mnemocyte/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/Meenic/mnemocyte/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Meenic/mnemocyte/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/Meenic/mnemocyte/compare/v1.4.0...v1.5.0

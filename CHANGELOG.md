@@ -12,6 +12,19 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **Run `mnemocyte migrate` before you deploy this release: it expects
+  migration 0006 from 1.7.** 1.7 kept a retry and an error mapping for a
+  database upgraded from 1.5 or earlier that has not run 0006 yet, which
+  still has 1.5's scope key index next to 1.6's; this release drops them.
+  On such a database, two `add`s of the same new key in the same scope at
+  the same moment can make one throw `"DB"` instead of updating the other,
+  and an `update` to a key another memory uses throws `"DB"` instead of
+  `"CONFLICT"` (`KEY_IN_USE`). 1.6 and 1.7 keep working after the
+  migration.
+  ([upgrading](docs/guide/upgrading.md#17--18))
+
 ## [1.7.0] - 2026-12-04
 
 The seventh minor release finishes the key index swap that 1.6 started:

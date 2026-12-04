@@ -2776,7 +2776,13 @@ Dated 2026-10-26 unless noted.
       keyed `add` there then failed as `"DB"` ("Postgres operation
       failed."), so `42P10` joined the codes that become `"MIGRATION"`
       (`SCHEMA_MISSING`, "Run mnemocyte migrate"); Mnemocyte's statements
-      raise it only from an `ON CONFLICT` target.
+      raise it only from an `ON CONFLICT` target. Removed for 1.8
+      (2026-12-04, `chore/drop-key-race-retry`): a 1.8 client on a schema
+      at `0005` loses a racing first `add` of a key and reports `update`
+      key collisions as `"DB"`, so the changelog's lead-in says to run
+      `migrate` first. The race test on a 1.6 schema went with them;
+      `test/integration/scoped-api.test.ts` already runs five concurrent
+      first adds of one key on a migrated schema.
     - **`check` reports `0006` pending on a drizzle-kit installation set up
       before 1.6** until its custom migration drops the old index, as it
       reported `0005` before `drizzle-kit generate` built that index. The

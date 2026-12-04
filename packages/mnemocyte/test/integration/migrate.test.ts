@@ -294,26 +294,6 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 		`;
 	}
 
-	// The package upgraded before migrate runs. With both indexes, a racing
-	// first insert of a key fails on the one ON CONFLICT does not name
-	// (23505); the client retries it once. Without the retry most rounds
-	// lost a write.
-	test("on a 1.6 schema, concurrent first adds of one key end in one row", async () => {
-		await apply16Schema();
-		const scope = testScope("migrate_key_race");
-		const memory = createMemory({ store, embedder: fakeEmbedder(1536) });
-		await memory.add({ scope, content: "Warm up." });
-		for (let round = 0; round < 30; round += 1) {
-			const added = await Promise.all(
-				Array.from({ length: 4 }, (_, index) =>
-					memory.add({ scope, key: `k${round}`, content: `${index}` }),
-				),
-			);
-			expect(new Set(added.map((row) => row.id)).size).toBe(1);
-		}
-		expect((await memory.stats({ scope })).memoryCount).toBe(31);
-	});
-
 	test("0006 drops 0003's key index, which 1.5's insert needs", async () => {
 		await apply16Schema();
 		const scope = testScope("migrate_key_index");
@@ -322,12 +302,12 @@ describe.skipIf(!databaseUrl)("migrate on Postgres", () => {
 		const [legacy] = await oldKeyedInsert(scope);
 		expect(legacy?.id).toBe(first.id);
 
-		// Postgres checks the older index first and names it in the error.
+		// Postgres checks the older index first and names it in the error,
+		// which the client maps to "CONFLICT" only for 0005's index.
 		const other = await memory.add({ scope, key: "food", content: "rice" });
 		const before = await expectMnemocyteError(
 			memory.update({ scope, id: other.id, key: "drink" }),
-			"CONFLICT",
-			"KEY_IN_USE",
+			"DB",
 		);
 		expect(before.cause).toMatchObject({
 			constraint_name: "mnemocyte_memories_scope_key_idx",

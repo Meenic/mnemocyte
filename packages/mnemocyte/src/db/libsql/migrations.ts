@@ -20,6 +20,7 @@ import type {
 	LibsqlTransactionExecutor,
 } from "./executor.js";
 import { getLibsqlEmbeddingColumn } from "./queries.js";
+import { getLibsqlReembedMeta } from "./reembed.js";
 import { LIBSQL_TABLES, toNumber } from "./sql.js";
 
 /**
@@ -461,6 +462,7 @@ export async function inspectLibsqlInstallation(
 		: [];
 	const current = tracked && pending.length === 0;
 	const tokenizer = current ? await readLibsqlTokenizer(db, signal) : undefined;
+	const reembed = current ? await getLibsqlReembedMeta(db, signal) : undefined;
 	// Read when the client would infer the model: no row, or none recorded.
 	const storedModels =
 		current && installation.model === null
@@ -491,6 +493,7 @@ export async function inspectLibsqlInstallation(
 				}
 			: {}),
 		...(storedModels === undefined ? {} : { storedModels }),
+		...(reembed === undefined ? {} : { reembed }),
 		...(tokenizer?.kind === "config"
 			? { textSearchConfig: tokenizer.name }
 			: tokenizer?.kind === "unrecognized"

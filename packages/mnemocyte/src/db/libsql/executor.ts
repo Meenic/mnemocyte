@@ -32,7 +32,8 @@ export interface LibsqlExecutor {
 	): Promise<LibsqlRow[][]>;
 	/**
 	 * `fn` in an interactive transaction that commits when it resolves and
-	 * rolls back when it throws. Only `migrate` uses it: on a local file
+	 * rolls back when it throws. Only `migrate` and the re-embedding swap
+	 * use it: on a local file
 	 * another write that starts while it is open fails with `SQLITE_BUSY`,
 	 * because the driver is synchronous and cannot wait for the lock.
 	 */

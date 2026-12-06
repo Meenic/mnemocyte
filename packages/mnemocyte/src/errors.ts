@@ -42,13 +42,16 @@ interface MnemocyteErrorReasons {
 	 * - `"INSTALLATION_ELSEWHERE"`: `migrate` would install into the
 	 *   `schemaName` schema while the connection finds an existing
 	 *   installation in another schema through `search_path`.
+	 * - `"REEMBED_IN_PROGRESS"`: a switch to another embedding model is in
+	 *   progress, and the embedder is not the one it switches to.
 	 */
 	CONFIG:
 		| "INVALID_OPTION"
 		| "DIMENSIONS_MISMATCH"
 		| "MODEL_MISMATCH"
 		| "TEXT_SEARCH_CONFIG_MISMATCH"
-		| "INSTALLATION_ELSEWHERE";
+		| "INSTALLATION_ELSEWHERE"
+		| "REEMBED_IN_PROGRESS";
 	/**
 	 * - `"KEY_IN_USE"`: another memory in the scope already uses the key.
 	 * - `"HAS_DEPENDENTS"`: memories are consolidated into one that `delete`
@@ -93,7 +96,7 @@ interface MnemocyteErrorReasons {
  *
  * - `"CONFIG"`: `"INVALID_OPTION"`, `"DIMENSIONS_MISMATCH"`,
  *   `"MODEL_MISMATCH"`, `"TEXT_SEARCH_CONFIG_MISMATCH"`,
- *   `"INSTALLATION_ELSEWHERE"`.
+ *   `"INSTALLATION_ELSEWHERE"`, `"REEMBED_IN_PROGRESS"`.
  * - `"CONFLICT"`: `"KEY_IN_USE"`, `"HAS_DEPENDENTS"`, `"HIDDEN_DEPENDENTS"`,
  *   `"CONSOLIDATION_CHANGED"`.
  * - `"MIGRATION"`: `"SCHEMA_MISSING"`, `"SCHEMA_UNRECOGNIZED"`,

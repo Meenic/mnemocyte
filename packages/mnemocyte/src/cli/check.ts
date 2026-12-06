@@ -202,6 +202,13 @@ export function evaluateInstallation(
 		}
 	}
 
+	if (report.reembed !== undefined && report.reembed !== null) {
+		note(
+			"REEMBED_IN_PROGRESS",
+			`A switch to "${report.reembed.model}" (${report.reembed.dimensions} dimensions) is in progress; the installation uses its old model until mnemocyte reembed finishes it, and mnemocyte reembed --cancel drops it.`,
+		);
+	}
+
 	if (
 		report.textSearchConfig !== undefined &&
 		expected.textSearchConfig !== undefined &&

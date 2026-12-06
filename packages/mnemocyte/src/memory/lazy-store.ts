@@ -1,7 +1,11 @@
 import { MnemocyteError } from "../errors.js";
 import type { DirectConnection } from "../sql/detect.js";
 import type { MnemocyteBackend } from "../types.js";
-import type { MemoryStore, StoreCapabilities } from "./store.js";
+import type {
+	MemoryStore,
+	StoreCapabilities,
+	StoreReembedding,
+} from "./store.js";
 
 /** Input for {@link createLazyStore}. */
 export interface LazyStoreInput {
@@ -82,5 +86,27 @@ export function createLazyStore(input: LazyStoreInput): MemoryStore {
 		listAudit: async (value) => (await load()).listAudit(value),
 		pruneAudit: async (value) => (await load()).pruneAudit(value),
 		stats: async (value) => (await load()).stats(value),
+		reembedding: {
+			state: async (value) => (await reembedding()).state(value),
+			count: async (value) => (await reembedding()).count(value),
+			start: async (value) => (await reembedding()).start(value),
+			pending: async (value) => (await reembedding()).pending(value),
+			write: async (value) => (await reembedding()).write(value),
+			prepareSwap: async (value) => (await reembedding()).prepareSwap(value),
+			swap: async (value) => (await reembedding()).swap(value),
+			cancel: async (value) => (await reembedding()).cancel(value),
+		},
 	};
+
+	async function reembedding(): Promise<StoreReembedding> {
+		const store = await load();
+		if (store.reembedding === undefined) {
+			throw new MnemocyteError({
+				message: `The ${input.backend} backend cannot switch embedding models.`,
+				code: "CONFIG",
+				reason: "INVALID_OPTION",
+			});
+		}
+		return store.reembedding;
+	}
 }

@@ -211,7 +211,8 @@ describe("Postgres metadata validation", () => {
 		expect(error.message).toContain("768");
 		expect(error.message).toContain("1536");
 		expect(embedCalls).toEqual([]);
-		expect(fake.getSelectCount()).toBe(1);
+		// The installation row, then the switch in progress for the message.
+		expect(fake.getSelectCount()).toBe(2);
 	});
 
 	test("rejects a mismatched model before write embedders are called", async () => {

@@ -35,6 +35,18 @@ import {
 	recordLibsqlModel,
 	updateLibsqlMemory,
 } from "../db/libsql/queries.js";
+import {
+	cancelLibsqlReembed,
+	countLibsqlReembedPending,
+	getLibsqlReembedMeta,
+	hasLibsqlEmbeddedMemories,
+	isLibsqlReembedStartConflict,
+	LIBSQL_NEXT_EMBEDDING_COLUMN,
+	listLibsqlReembedPending,
+	startLibsqlReembed,
+	swapLibsqlReembed,
+	writeLibsqlReembedded,
+} from "../db/libsql/reembed.js";
 import { isMnemocyteError, MnemocyteError } from "../errors.js";
 import { throwIfAborted } from "../resilience.js";
 import { toVectorScore } from "../retrieval/scorer.js";
@@ -50,6 +62,11 @@ import {
 import { rowToAuditEvent, rowToMemory } from "./postgres-records.js";
 import { createEventId, isUuid } from "./records.js";
 import {
+	noRecordedModelError,
+	reembedInProgressError,
+	reembedInProgressNote,
+} from "./reembed.js";
+import {
 	driverDetail,
 	survivorChangedError,
 	throwIfConsolidationChanged,
@@ -57,6 +74,8 @@ import {
 import {
 	assertPruneFilterHasSelector,
 	type MemoryStore,
+	type StoreReembedding,
+	type StoreReembedState,
 	type ValidatedPruneFilter,
 } from "./store.js";
 
@@ -101,9 +120,10 @@ function missingSchemaError(error: unknown): MnemocyteError {
 function dimensionsMismatchError(
 	installed: number,
 	embedder: Embedder,
+	note = "",
 ): MnemocyteError {
 	return new MnemocyteError({
-		message: `embedder.dimensions (${embedder.dimensions}) does not match this installation's ${installed}-dimension embedding column. Configure an embedder that returns ${installed} dimensions, or install Mnemocyte in a fresh database; migrate() does not change the dimension of an existing installation.`,
+		message: `embedder.dimensions (${embedder.dimensions}) does not match this installation's ${installed}-dimension embedding column. Configure an embedder that returns ${installed} dimensions, or switch the installation with mnemocyte reembed; migrate() does not change the dimension of an existing installation.${note}`,
 		code: "CONFIG",
 		reason: "DIMENSIONS_MISMATCH",
 	});
@@ -234,7 +254,7 @@ export function createLibsqlStore(db: LibsqlExecutor): MemoryStore {
 		if (column.dimensions !== embedder.dimensions) {
 			throw dimensionsMismatchError(column.dimensions, embedder);
 		}
-		const stored = await run(() => getLibsqlStoredModels(db));
+		const stored = await storedModelsOutsideSwitch();
 		if (stored.length > 1) {
 			throw mixedModelsError();
 		}
@@ -271,11 +291,15 @@ export function createLibsqlStore(db: LibsqlExecutor): MemoryStore {
 			});
 		}
 		if (meta.dimensions !== embedder.dimensions) {
-			throw dimensionsMismatchError(meta.dimensions, embedder);
+			throw dimensionsMismatchError(
+				meta.dimensions,
+				embedder,
+				await switchNote(meta.model),
+			);
 		}
 		let model = meta.model;
 		if (model === null) {
-			const stored = await run(() => getLibsqlStoredModels(db));
+			const stored = await storedModelsOutsideSwitch();
 			if (stored.length > 1) {
 				throw mixedModelsError();
 			}
@@ -295,12 +319,152 @@ export function createLibsqlStore(db: LibsqlExecutor): MemoryStore {
 		}
 		if (model !== embedder.model) {
 			throw new MnemocyteError({
-				message: `embedder.model ("${embedder.model}") must match mnemocyte_meta.embedding_model ("${model}"). Configure the recorded model, or re-embed existing memories and update the installation row.`,
+				message: `embedder.model ("${embedder.model}") must match mnemocyte_meta.embedding_model ("${model}"). Configure the recorded model, or switch the installation to the new one with mnemocyte reembed.${await switchNote(model)}`,
 				code: "CONFIG",
 				reason: "MODEL_MISMATCH",
 			});
 		}
 	}
+
+	/**
+	 * The stored models, up to two, without the one a switch in progress
+	 * labels re-embedded memories with.
+	 */
+	async function storedModelsOutsideSwitch(): Promise<string[]> {
+		return run(async () => {
+			const stored = await getLibsqlStoredModels(db);
+			if (stored.length < 2) {
+				return stored;
+			}
+			const target = await getLibsqlReembedMeta(db);
+			if (target === null) {
+				return stored;
+			}
+			const rows = await db.execute({
+				sql: `SELECT DISTINCT embedding_model AS "model" FROM "mnemocyte_memories" WHERE embedding_model <> ?1 LIMIT 2`,
+				args: [target.model],
+			});
+			return rows.map((row) => String(row.model));
+		});
+	}
+
+	/** {@link reembedInProgressNote} when a switch is in progress, else "". */
+	async function switchNote(installedModel: string | null): Promise<string> {
+		try {
+			const target = await getLibsqlReembedMeta(db);
+			return target === null
+				? ""
+				: reembedInProgressNote(target, installedModel);
+		} catch {
+			return "";
+		}
+	}
+
+	async function reembedState(
+		signal?: AbortSignal,
+	): Promise<StoreReembedState> {
+		throwIfAborted(signal);
+		const meta = await getLibsqlMeta(db);
+		let installed: StoreReembedState["installed"];
+		if (meta === null) {
+			const column = await getLibsqlEmbeddingColumn(db, signal);
+			if (column === null) {
+				throw missingSchemaError(undefined);
+			}
+			installed = { model: null, dimensions: column.dimensions };
+		} else {
+			installed = { model: meta.model, dimensions: meta.dimensions };
+		}
+		const target = await getLibsqlReembedMeta(db, signal);
+		return {
+			installed,
+			target:
+				target === null
+					? null
+					: { model: target.model, dimensions: target.dimensions },
+		};
+	}
+
+	const reembedding: StoreReembedding = {
+		state: ({ signal }) => run(() => reembedState(signal)),
+		count: ({ target, signal }) =>
+			run(() => countLibsqlReembedPending(db, target, signal)),
+		start: ({ target, installed, signal }) =>
+			run(async () => {
+				throwIfAborted(signal);
+				if (
+					installed.model === null &&
+					(await hasLibsqlEmbeddedMemories(db, signal))
+				) {
+					throw noRecordedModelError();
+				}
+				try {
+					await startLibsqlReembed(db, { ...target, signal });
+				} catch (error) {
+					if (!isLibsqlReembedStartConflict(error)) {
+						throw error;
+					}
+					// Another run started first.
+					const found = await getLibsqlReembedMeta(db, signal);
+					if (
+						found === null ||
+						found.model !== target.model ||
+						found.dimensions !== target.dimensions
+					) {
+						throw found === null
+							? error
+							: reembedInProgressError(found, target);
+					}
+				}
+			}),
+		pending: ({ target, afterId, limit, signal }) =>
+			run(() =>
+				listLibsqlReembedPending(db, {
+					target,
+					...(afterId === undefined ? {} : { afterId }),
+					limit,
+					signal,
+				}),
+			),
+		write: ({ target, column, rows, signal }) =>
+			run(() =>
+				writeLibsqlReembedded(db, {
+					column:
+						column === "next" ? LIBSQL_NEXT_EMBEDDING_COLUMN : "embedding",
+					model: target.model,
+					dimensions: target.dimensions,
+					rows: rows.filter((row) => isUuid(row.id)),
+					signal,
+				}),
+			),
+		prepareSwap: async ({ signal }) => {
+			// No vector index on libSQL.
+			throwIfAborted(signal);
+		},
+		swap: ({ target, signal }) =>
+			run(async () => {
+				throwIfAborted(signal);
+				const swapped = await swapLibsqlReembed(db, { ...target, signal });
+				if (swapped) {
+					// The installation's model and size changed.
+					compatibilityChecks.clear();
+				}
+				return swapped;
+			}),
+		cancel: ({ signal }) =>
+			run(async () => {
+				const state = await reembedState(signal);
+				if (state.target === null) {
+					return false;
+				}
+				await cancelLibsqlReembed(db, {
+					target: state.target,
+					installed: state.installed,
+					signal,
+				});
+				return true;
+			}),
+	};
 
 	/**
 	 * Once per store, before the first keyword search: a tokenizer this
@@ -631,5 +795,6 @@ export function createLibsqlStore(db: LibsqlExecutor): MemoryStore {
 		async stats({ selector, now, signal }) {
 			return run(() => getLibsqlStats(db, selector, now, signal));
 		},
+		reembedding,
 	};
 }

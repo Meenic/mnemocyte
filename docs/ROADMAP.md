@@ -120,6 +120,12 @@ The drivers queue has shipped (1.4.0 to 1.8.0). `chore/eval-harness`
 ships nothing to npm and can run at any time. Releases are grouped by the
 items that land together.
 
+On hold since 2026-12-06: `chore/eval-harness`. A full benchmark run
+costs more in model calls than the maintainer can spend now, so the items
+after it go first, each proved by its unit, contract and integration
+tests instead of a number. The items that name a number get it once the
+harness runs.
+
 Facts checked on 2026-11-23; re-read the official pages in each PR:
 
 - Hindsight (MIT, a Python server on Postgres + pgvector, which Python
@@ -145,7 +151,7 @@ Facts checked on 2026-11-23; re-read the official pages in each PR:
 
 The items, in order:
 
-- [ ] `chore/eval-harness`: a private workspace package, not published,
+- [ ] `chore/eval-harness` (on hold, see above): a private workspace package, not published,
   that runs LongMemEval and LoCoMo through extraction, `context` and a
   chat model answering from it, plus product cases (recall@k, a changed
   fact replacing the old one, scope isolation). It runs by hand, never
@@ -155,7 +161,7 @@ The items, in order:
   or each provider's key; datasets downloaded at run time (recommended)
   or committed; and how many questions a full run uses, since every
   question costs model calls.
-- [ ] `feat/reembed`: a supported switch to another embedding model on
+- [x] `feat/reembed`: a supported switch to another embedding model on
   Postgres and libSQL, replacing the "no supported path" limitation in
   `guide/limitations.md`. Vectors are written in batches outside any
   transaction and resume after a failure, and search stays on the old
@@ -166,6 +172,24 @@ The items, in order:
   installation the rows are copied into. Needs `EXPLAIN (ANALYZE,
   BUFFERS)` evidence for the index build. Number: none; the product
   cases pass after a switch.
+  Decided (decision 114): a second column, swapped by the command rather
+  than by numbered migrations, whose SQL cannot carry a size per
+  installation; `mnemocyte reembed` and `experimental.reembed`; progress
+  is each memory's model and size label; Postgres and libSQL in one PR.
+  Landed: with the eval harness on hold, unit, contract (PGlite, libSQL)
+  and integration (Postgres 18 and 17, postgres.js) tests cover a switch
+  mid-way, writes during it, a resume after an embedder failure, cancel,
+  a switch that keeps the model name at another size, and search before
+  and after; the `reembed` bench phase has the
+  evidence ([features/postgres.md](./features/postgres.md#re-embedding)).
+- [ ] `fix/reembed-drizzle-size`: a switch to another size on an
+  installation drizzle-kit manages. `generate --adapter drizzle` refuses
+  to rewrite its file for another size, so such installations can switch
+  only to a model of the same size. Check first what `drizzle-kit
+  generate` writes when the schema file's size changes under a database
+  that already has it. Choice: let `generate` replace a file of another
+  size when asked to (recommended), or a `reembed` flag that prints the
+  drizzle-kit steps.
 - [ ] `feat/extraction-supersede`: extraction may name the memories it
   was shown that a new fact replaces, and Mnemocyte supersedes them with
   `consolidate` in the exact bound scope. Choice: only `extracted:`

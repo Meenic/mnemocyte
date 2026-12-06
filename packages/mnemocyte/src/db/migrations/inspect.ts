@@ -7,6 +7,7 @@ import {
 	getPgvectorVersion,
 	getStoredEmbeddingModels,
 } from "../queries/meta.js";
+import { getReembedMeta } from "../queries/reembed.js";
 import { DEFAULT_TABLES, type PostgresTables } from "../tables.js";
 import { readInstalledTextSearchConfig } from "../text-search.js";
 import { MIGRATIONS } from "./bundled.js";
@@ -83,6 +84,14 @@ export interface InstallationReport {
 	 * as Postgres prints the name. Left out when migrations are pending.
 	 */
 	readonly textSearchConfig?: string;
+	/**
+	 * The switch to another embedding model in progress (`mnemocyte
+	 * reembed`), or null. Left out when migrations are pending.
+	 */
+	readonly reembed?: {
+		readonly model: string;
+		readonly dimensions: number;
+	} | null;
 }
 
 /** Missing table or column. */
@@ -169,7 +178,14 @@ export async function inspectPostgresInstallation(
 					},
 				};
 			}
-			const current = { textSearchConfig: textSearch.name };
+			const target = await getReembedMeta(db, tables);
+			const current = {
+				textSearchConfig: textSearch.name,
+				reembed:
+					target === null
+						? null
+						: { model: target.model, dimensions: target.dimensions },
+			};
 			const row = await getInstallationMeta(db, tables);
 			if (row === null) {
 				// The client writes the row from the column, with the model the

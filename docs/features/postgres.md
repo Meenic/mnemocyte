@@ -18,6 +18,8 @@ template alone names `public`); with one, every query qualifies them:
 
 New columns sit at the end of each table, in the order `0003` and `0004`
 add them, so a fresh install and an upgraded one have identical catalogs.
+A [switch of embedding model](#re-embedding) is the exception: it moves
+`embedding` to the end.
 
 `content_tsv` and `memory_id` must say `STORED`: from Postgres 18 a
 generated column is virtual by default, and a virtual column cannot be
@@ -796,6 +798,11 @@ it and:
   rejects with `"MIGRATION"` when stored rows hold more than one model;
 - rejects with `"CONFIG"` when `embedder.model` differs from the recorded one.
 
+While a [switch](#re-embedding) is in progress, the two `"CONFIG"`
+mismatches read its `reembed` row (one more query, only on a mismatch) and
+name it in the message, and the stored models the check infers from leave
+out the switch's model, since the fill labels re-embedded rows with it.
+
 A successful check is cached per store and per `(dimensions, model)`, so one
 store value shared by clients with different embedders checks each of them.
 A failed check is not cached. `vector_type` is cached with it and decides the
@@ -807,6 +814,125 @@ the model. `get`,
 `list`, `delete`, `deleteScope`, `prune`, `listAuditLog`, `stats` and
 updates that leave the content alone skip the check, so cleanup
 works on an incompatible installation.
+
+## Re-embedding
+
+`experimental.reembed` (`memory/reembed.ts`, the steps in
+`db/queries/reembed.ts`) switches an installation to another embedding
+model, of the same size or another (decision 114). It is no numbered
+migration: the new column's type depends on the installation's new size,
+and a switch can run more than once, so its DDL runs when the caller asks,
+as `setTextSearchConfig`'s does. The switch's state is a second row of
+`mnemocyte_meta`, key `reembed` (model, size, vector type), which every
+older client ignores: they all read `key = 'installation'`.
+
+The steps, each a `StoreReembedding` method of the store:
+
+1. **start**: checks the schema is current (as `setTextSearchConfig`
+   does), then, in one `runAtomically` under the migration advisory lock,
+   `ALTER TABLE … ADD COLUMN embedding_next vector(n)` (`halfvec(n)` above
+   2,000) and the `reembed` row. A nullable column without a default
+   changes only the catalog, but takes `ACCESS EXCLUSIVE`, so it waits for
+   running statements. A start that loses to another (`42701`, `23505`)
+   rereads the row and goes on if it names the same model. With memories
+   stored but no model recorded it throws `"MIGRATION"`
+   (`INSTALLATION_INVALID`): the labels below could not be told apart.
+2. **pending / write**: a memory is pending while it has an embedding and
+   its `embedding_model` or `embedding_dimensions` is not the new model's
+   (a model that takes a `dimensions` option keeps its name at another
+   size); there is no cursor. Each
+   batch is a keyset read of the primary key
+   (`ORDER BY m.id … LIMIT`, after the batch before; the `m.` keeps
+   `ORDER BY` off the `id::text` alias, which would sort), the embedder
+   call outside any transaction, and one
+   `UPDATE … FROM (VALUES …)` that writes `embedding_next`,
+   `embedding_model` and `embedding_dimensions` only where `content` is
+   still the text embedded. A write from a process on the old model sets
+   the old label again, so the row is pending again; a content change
+   that races a batch fails its `content =` check and waits for the next
+   pass. `updated_at` and the audit log are not touched.
+3. **prepareSwap**: `CREATE INDEX CONCURRENTLY
+   mnemocyte_memories_embedding_next_hnsw_idx` on the new column, outside
+   a transaction block (`SHARE UPDATE EXCLUSIVE`: writes go on). A build
+   that failed leaves an invalid index (`pg_index.indisvalid`), which the
+   next run drops with `DROP INDEX CONCURRENTLY` and builds again. A
+   client inside a transaction block (`25001`) gets `"CONFIG"`. The
+   session's `maintenance_work_mem` decides the build time.
+4. **swap**: one `runAtomically` (so a `batch`-only executor runs it
+   too): the migration lock, then a `DO` block that takes `LOCK TABLE …
+   IN ACCESS EXCLUSIVE MODE` and raises when a memory is still pending
+   (the model is a literal there, since a `DO` block takes no parameters,
+   and a model containing `$mnemocyte$` is refused). The lock is inside
+   the block because postgres.js sends the batch pipelined, in one
+   implicit transaction, where Postgres 17 rejects a top-level `LOCK
+   TABLE` with `25P01` (18 accepted it). Then `DROP COLUMN embedding` (which
+   drops its HNSW index; Postgres marks the column dropped without a
+   rewrite), `RENAME COLUMN embedding_next TO embedding`, `ALTER INDEX …
+   RENAME TO mnemocyte_memories_embedding_hnsw_idx`, and the
+   `installation` and `reembed` rows. A raise rolls it all back, and
+   `runReembed` embeds what is left and tries again, three passes in all.
+   The store that swapped clears its cached checks and vector type.
+5. **cancel**: under the migration lock, `DROP COLUMN embedding_next`,
+   the labels the fill wrote (the new model and size) set back to the
+   installation's, and the `reembed` row deleted.
+
+With the client already on the installation's model there is no switch:
+the same pending read and write go straight to `embedding`, which repairs
+memories a stale process wrote after a swap, and mixed models when the
+installation records one.
+
+No statement returns `embedding` (memory reads return the
+`vectorDistance` they compute), so a type change does not trip
+postgres.js's cached statements with "cached plan must not change result
+type"; `test/integration/reembed.test.ts` runs statements four at a time
+on a pool of four connections before a swap to `halfvec`, and searches
+and lists after it.
+
+Measured with the `reembed` phase of `pnpm bench:postgres` on 2026-12-06
+(Postgres 18.6 and pgvector 0.8.7 in Docker, default settings, `--shm-size
+2g`; the [indexes measured](#indexes-measured) laptop): the main dataset
+(132,000 memories, 1,536 dimensions) switched to a model of the same size,
+and 42,000 memories switched to 3,072 (`halfvec`). The fill ran as one SQL
+`UPDATE` rather than through an embedder; the batch statements were
+measured as the library sends them.
+
+| Step | 132,000, 1,536 → 1,536 | 42,000, 1,536 → 3,072 |
+|---|---|---|
+| start (`ADD COLUMN`, the row) | 14.6 ms | 10.1 ms |
+| pending read, first batch / after the middle id | 0.09 / 0.09 ms, 37 buffers, primary key | 0.08 / 0.10 ms, primary key |
+| pending read from the first id, only the last 100 pending | 31.8 ms, seq scan | 12.7 ms, seq scan |
+| write of one batch of 100 | 475 ms, 82,904 buffers | 232 ms, 60,110 buffers |
+| `CREATE INDEX CONCURRENTLY`, `maintenance_work_mem` 64 MB | 243 s, index 1.01 GB | 78.7 s, index 328 MB |
+| same at 1 GB | 53.3 s | 25.5 s |
+| plain `CREATE INDEX` at 1 GB (rolled back) | 58.3 s | 23.6 s |
+| the swap's check, nothing pending | 31.6 ms, seq scan, 18,368 buffers | 13.5 ms, seq scan |
+| the swap | 814 ms | 88 ms |
+| vector search, large entity, before / after | 2.28 / 1.69 ms, HNSW | 1.05 / 0.92 ms, HNSW |
+
+These are the second of two runs, with the pending predicate as shipped
+(model or size); the first, which compared the model alone, gave the same
+plans and times within the bench's noise (for example 383 ms for the
+same-size batch write, 63.5 s for the 1 GB build, 809 ms for the swap).
+
+- Before the fix to `ORDER BY m.id`, the first batch's read was a
+  sequential scan and a sort of every row: 40.8 ms and 9,152 buffers per
+  batch (decision 114).
+- A batch write costs 4–5 ms per memory, so a full fill of the main
+  dataset is 8 to 10 minutes of database time (1,320 batches) on top of
+  the embedder's. The buffer counts point to updates that are not HOT,
+  which is a reading of the numbers, not a measurement: after `VACUUM
+  FULL` the pages have no free space, so each new row version goes to
+  another page and every index on the table, the old HNSW index
+  included, gets an entry for it.
+- `CONCURRENTLY` takes about as long as a plain build (53.3 s against
+  58.3 s at 1 GB, 25.5 s against 23.6 s for `halfvec`) and lets writes go
+  on, so it is the only path.
+- The swap holds `ACCESS EXCLUSIVE` for its check (a sequential scan of
+  the heap; the vectors live in TOAST) and the catalog changes.
+- `DROP COLUMN` leaves the old vectors on disk: the memories table went
+  from 1.09 GB to 2.18 GB (355 MB to 715 MB for the `halfvec` switch).
+  Mnemocyte runs no `VACUUM FULL`, which would lock the table; the guide
+  says how to reclaim the space.
 
 ## Filtered vector search
 
@@ -1258,7 +1384,6 @@ contributor meets in this backend.
 - `psql -f` without `-v ON_ERROR_STOP=1 --single-transaction` keeps going
   after an error and can leave a partial schema; `migrate()` then refuses to
   adopt it. The guide shows the flags.
-- No method switches an installation's embedding model or dimensions;
-  `migrate` rejects a different dimension and the installation check
-  rejects a different model. Users re-embed or delete rows by hand
-  (`guide/postgres.md` "Repair mixed models").
+- A switch of embedding model (`reembed`) on an installation drizzle-kit
+  manages works only for a model of the same size: `generate --adapter
+  drizzle` refuses to rewrite its file for another size.

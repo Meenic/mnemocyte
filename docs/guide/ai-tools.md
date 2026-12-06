@@ -68,8 +68,9 @@ call without a scope throws `"VALIDATION"`. See [scopes](./api.md#scopes).
 The database records the embedder's model and dimensions on first use. A
 different one throws `"CONFIG"` (`"MODEL_MISMATCH"` or
 `"DIMENSIONS_MISMATCH"`), so an agent that swaps `text-embedding-3-small`
-for another model fails on the next call. See
-[one embedding model per installation](./postgres.md#one-embedding-model-per-installation).
+for another model fails on the next call. Moving to another model is
+`mnemocyte reembed`, run before the app deploys with the new embedder. See
+[switch embedding models](./postgres.md#switch-embedding-models).
 
 ### Unknown keys throw
 

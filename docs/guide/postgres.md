@@ -630,8 +630,8 @@ see [after a Mnemocyte upgrade](#manage-the-tables-with-drizzle-kit).
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f node_modules/mnemocyte/migrations/0006_drop_old_scope_key_index.sql
 ```
 
-Installations from 0.1.x stay at 1536 dimensions. Changing the dimension of
-an existing table is a migration you plan and run yourself.
+Installations from 0.1.x stay at 1536 dimensions until you
+[switch embedding models](#switch-embedding-models).
 
 <a id="upgrading-to-06-0003_schema_v2sql"></a>
 `0003_schema_v2.sql` (0.6) rewrites both tables under an `ACCESS EXCLUSIVE`
@@ -652,10 +652,11 @@ configured embedder against it, before calling the embedder:
 
 - A different `dimensions` throws `"CONFIG"` with reason
   `"DIMENSIONS_MISMATCH"`. Configure an embedder with the installation's
-  dimensions (many models take a `dimensions` option), or install in a
-  fresh database; `migrate` does not change an existing installation's
-  dimensions.
+  dimensions (many models take a `dimensions` option), or
+  [switch embedding models](#switch-embedding-models); `migrate` does not
+  change an existing installation's dimensions.
 - A different `model` throws `"CONFIG"` with reason `"MODEL_MISMATCH"`.
+  While a switch is in progress, the message names it.
 - An empty installation records the configured model on its first such
   call.
 - If stored rows hold more than one model, the model stays unrecorded and
@@ -676,7 +677,9 @@ on a mismatched installation.
 
 ### Repair mixed models
 
-Inspect what is stored:
+When the installation records a model, `pnpm exec mnemocyte reembed` with
+that model in the memory file re-embeds the memories on any other one.
+Without a recorded model, inspect what is stored:
 
 ```sql
 SELECT embedding_model, count(*)
@@ -692,6 +695,88 @@ UPDATE mnemocyte_meta
 SET embedding_model = 'your-model-id'
 WHERE key = 'installation';
 ```
+
+## Switch embedding models
+
+To move to another embedding model, of the same size or another, point
+the embedder in your memory file at the new model and run:
+
+```bash
+pnpm exec mnemocyte reembed
+```
+
+before you deploy the app with that memory file. It shows how many
+memories it will re-embed and asks first; `--dry-run` only counts. The app
+keeps running on the old model while it works:
+
+1. It adds a column for the new model (`embedding_next`, `vector(n)` or,
+   above 2,000 dimensions, `halfvec(n)`) and records the switch in
+   `mnemocyte_meta`. Adding a nullable column changes only the catalog,
+   but it takes a brief `ACCESS EXCLUSIVE` lock that waits for running
+   queries on the memories table.
+2. It re-embeds the memories in batches of 100 into that column. Each
+   batch is read, embedded and written on its own, outside any
+   transaction, so a long embedder call holds no lock. Search keeps using
+   the old embeddings.
+3. It builds the new HNSW index with `CREATE INDEX CONCURRENTLY`, which
+   lets writes go on.
+4. It swaps the columns in one transaction: an `ACCESS EXCLUSIVE` lock,
+   a check that no memory is left on the old model, the old column and
+   its index dropped, the new ones renamed, and the new model recorded.
+
+Then deploy the app with the new embedder. A process that still runs the
+old model gets `"CONFIG"` errors once it restarts; one that has not
+restarted keeps the result of its check, so with a model of another size
+its writes fail with `"DB"`, and with one of the same size it writes
+memories with old embeddings. Running `reembed` again re-embeds those.
+
+What happens to writes that arrive during the switch:
+
+- New memories and changed content, from processes still on the old
+  model, are embedded with the old model as usual; `reembed` re-embeds
+  them before the swap, and the swap waits until none is left.
+- A memory whose content changes while its batch is embedded is not
+  overwritten with the stale embedding: the batch writes only rows whose
+  content is unchanged, and the next pass picks it up.
+- During the switch, `embeddingModel` on a re-embedded memory already
+  names the new model, while search still uses its old embedding.
+
+If `reembed` stops (an embedder error, Ctrl+C, a lost connection), run it
+again: it continues with the memories still on the old model.
+`--stop-before-swap` stops after step 2 so the swap can run with your
+deploy, and `--cancel` drops the new column and leaves the installation as
+it was. From code, `experimental.reembed` does the same
+([api.md](./api.md#switch-embedding-models-experimental)), and its
+`maxBatches` suits a scheduled function with a time limit.
+
+For scale: on Postgres 18 with 132,000 memories at 1,536 dimensions (a
+1.1 GB table and a 1 GB HNSW index), on a laptop, switching to another
+model of the same size took:
+
+- 0.4 to 0.5 s of database time per batch of 100, so 8 to 10 minutes for
+  the table, plus your embedder's time;
+- about 4 minutes to build the new index at the default
+  `maintenance_work_mem` of 64 MB, and about a minute at 1 GB. Raise it
+  for the role that runs the switch if you can
+  (`ALTER ROLE … SET maintenance_work_mem = '1GB'`);
+- 0.8 s for the swap, while reads and writes of memories wait.
+
+The old embeddings stay on disk after the swap: Postgres drops a column
+without rewriting the table, and the new embeddings were written next to
+the old ones. The table grew from 1.09 GB to 2.18 GB. Only a rewrite gives
+the space back, such as `VACUUM FULL mnemocyte_memories`, which locks the
+table while it runs.
+
+Two things to know:
+
+- After the swap the embedding column is the last column of the table,
+  where a fresh install has it after `confidence`. Nothing in Mnemocyte depends on the
+  order.
+- If drizzle-kit manages the tables, don't run `drizzle-kit push` during a
+  switch: the new column is not in its schema file. Switch only to a model of the same size for now:
+  after a switch to another size the schema file keeps the old size, and
+  `mnemocyte generate --adapter drizzle` refuses to rewrite it for another
+  one.
 
 ## Keyword search language
 

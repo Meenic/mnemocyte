@@ -154,7 +154,7 @@ src/
     middleware.ts       memoryMiddleware and withMemory: context in the prompt, save hook or extraction
     extraction.ts       extractMemories: the user's model extracts keyed memories from a turn
   cli.ts                the `mnemocyte` bin (not an export): version, process I/O, exit
-  cli/                  main, args, io, memory-file, target, init, init-app, migrate, check, sql, generate, drizzle, text-search (the resolve hook is in packages/loader/)
+  cli/                  main, args, io, memory-file, target, init, init-app, migrate, check, sql, generate, drizzle, text-search, reembed (the resolve hook is in packages/loader/)
   types.ts              every public type
   errors.ts             MnemocyteError and its codes, ProviderError
   observability.ts      onEvent lifecycle (start / success / error)
@@ -181,6 +181,7 @@ src/
     limits.ts           input size caps (content, tags, metadata, key, limit)
     json.ts             JSON metadata validation and deep clone
     embeddings.ts       embedder calls and output validation
+    reembed.ts          runReembed / runCancelReembed: a switch of embedding model over the store's StoreReembedding steps
     filters.ts          in-memory visibility, selector and filter predicates
     cursor.ts           opaque list cursors
     records.ts          ids, tag normalization, cloning
@@ -199,12 +200,12 @@ src/
     errors.ts           constraint name from either driver error shape
     scope.ts            the scope predicates (visibility, selection, exact scope) for both SQL backends: postgresScope, libsqlScope
     rows.ts             row types, column lists, row normalization
-    queries/            memories, events, meta SQL on a SqlExecutor
+    queries/            memories, events, meta and reembed SQL on a SqlExecutor
     migrations/         Postgres migration runner, inspect.ts (read-only report), text-search.ts (setTextSearchConfig) and bundled.ts (generated)
     text-search.ts      content_tsv's text search configuration: read, resolve, change statements
     tables.ts           table names for a schemaName (or search_path), schema name validation
     pgvector.ts         assertPgvectorVersion
-    libsql/             the libSQL backend's SQL: executor.ts (adapter over the client), sql.ts (?NNN params, quoted columns, rows, blob vectors), queries.ts, migrations.ts (runner, report, tokenizer change), bundled.ts (generated); see features/libsql.md
+    libsql/             the libSQL backend's SQL: executor.ts (adapter over the client), sql.ts (?NNN params, quoted columns, rows, blob vectors), queries.ts, migrations.ts (runner, report, tokenizer change), reembed.ts (the switch of embedding model), bundled.ts (generated); see features/libsql.md
   retrieval/scorer.ts   cosine, lexical overlap, rank fusion, boosts
   context/              context(): formatters, token budget
   embedders/            openai, openai-compatible, voyage, cohere, google (fetch only); each file is an export
@@ -308,6 +309,7 @@ backend through `MemoryStore` (`src/memory/store.ts`). It is the public
 | `migrate` | optional | schema; a store without one applies nothing |
 | `ensureEmbeddingCompatibility` | optional | rejects an embedder the installation does not match |
 | `setTextSearchConfig`, `inspectInstallation` | first-party only | the text search configuration and the CLI's `check` report |
+| `reembedding` | first-party only, optional | the steps of a switch of embedding model (`StoreReembedding`), on Postgres and libSQL |
 
 Plus `capabilities` on both. V1 adds `specificationVersion: "v1"` and
 `name`; the internal one adds `backend`, `schemaName` on Postgres, and
@@ -497,10 +499,10 @@ Exports:
   client and result types), `PGliteClient` (with its transaction and result
   types) and `DrizzleClient` types.
 - The `mnemocyte` bin: `init`, `migrate`, `check`, `sql`,
-  `generate --adapter drizzle` and `text-search <name>`, with `--config`,
+  `generate --adapter drizzle`, `text-search <name>` and `reembed`, with `--config`,
   `--dimensions`, `--env-file`, `--text-search-config`, `--schema`,
-  `--yes`, `--dry-run`, `--json`, `--sql`, `--embedder`, `--adapter` and
-  `--out`.
+  `--yes`, `--dry-run`, `--json`, `--sql`, `--embedder`, `--adapter`,
+  `--out`, `--stop-before-swap` and `--cancel`.
   The schema file `generate` writes is public too. Its
   commands, flags and exit codes (0, 1, 2) are public; its modules are not
   exported. See [features/cli.md](./features/cli.md).
@@ -515,7 +517,9 @@ uses top-level `await`, so `dist/` must not.
 Client methods: `add`, `addMany`, `search`, `get`, `list`, `update`,
 `delete`, `deleteScope`, `context`, `prune`, `findDuplicates`,
 `listAuditLog`, `pruneAuditLog`, `stats`, `consolidate` and `for`, plus
-`experimental.findDuplicatesPage` and `experimental.contextWithMemories`.
+`experimental.findDuplicatesPage`, `experimental.contextWithMemories`,
+`experimental.reembed` and `experimental.cancelReembed` (the last two
+installation-wide, so not on bound clients).
 There is no `close()`.
 `for(scope)` returns a `BoundMemoryClient` with the same methods minus
 `scope`, `allNamespaces` and `for`, plus a read-only `scope`.
@@ -946,8 +950,8 @@ where pnpm runs the package's scripts; `docs/`, `examples/` and the root
   ```
 
   `--shm-size` must exceed the 1 GB `maintenance_work_mem` the HNSW build
-  uses, or parallel builds fail. Six phases (`MNEMOCYTE_BENCH_PHASES`,
-  default `halfvec,vector,audit,history,textsearch,keyindex`); the first
+  uses, or parallel builds fail. Seven phases (`MNEMOCYTE_BENCH_PHASES`,
+  default `halfvec,vector,audit,history,textsearch,keyindex,reembed`); the first
   five seed with SQL (`test/benchmarks/postgres/seed.ts`): rows of all
   entities interleaved in time order, vectors from 256 random cluster centers
   plus noise, one memory in ten a near-copy and one in ten superseded, and
@@ -983,7 +987,16 @@ where pnpm runs the package's scripts; `docs/`, `examples/` and the root
   without embeddings at 1.5's key index, times migration 0005, then
   measures `getMemoryByKey` as 1.5 and 1.6 write it (custom and generic
   plans) and the keyed upsert, with both key indexes and with 0005's
-  alone. Warm rows report the slowest run next to the median. Results go to
+  alone. The `reembed` phase loads the main dataset and switches it to a
+  model of the same size, then loads 42,000 memories and switches them to
+  3,072 dimensions (`halfvec`): it times the start, measures the pending
+  read (first batch, after the middle id, and a resumed run with only the
+  last 100 ids pending) and one batch's write, fills the column in one
+  `UPDATE` (not the shipped path; each old vector repeated to the new
+  size), times `CREATE INDEX CONCURRENTLY` at the server's
+  `maintenance_work_mem` and at 1 GB and a plain `CREATE INDEX` (rolled
+  back), measures the swap's check, times the swap, and measures vector
+  search before and after. Warm rows report the slowest run next to the median. Results go to
   `MNEMOCYTE_BENCH_OUT` or `bench-results/postgres-plans-<time>.md`
   (ignored by git); Vitest hides a passing test's console output. At the
   full scale (`MNEMOCYTE_BENCH_SCALE=1`) the run fails when a plan stops

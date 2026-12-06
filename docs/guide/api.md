@@ -896,6 +896,56 @@ moment. [postgres.md](./postgres.md#change-it-later) has the timings.
 - An in-memory client has no configuration and returns `null` names with
   `changed: false`.
 
+### Switch embedding models (experimental)
+
+```ts
+const next = createMemory({ store, embedder: newEmbedder });
+
+const result = await next.experimental.reembed({
+  allNamespaces: true, // required: a switch changes every memory
+  batchSize: 100,      // optional; memories per batch, 1–1,000
+  maxBatches: 50,      // optional; stop after this many batches
+  swap: true,          // optional; false stops before the swap
+  dryRun: false,       // optional; count, change nothing
+  onProgress,          // optional; called after each batch
+  signal,              // optional
+});
+// { status: "done", from: { model: "text-embedding-3-small", dimensions: 1536 },
+//   to: { model: "text-embedding-3-large", dimensions: 3072 },
+//   reembedded: 12000, remaining: 0 }
+```
+
+Switches a Postgres or libSQL installation to the client's embedding
+model, of the same size or another; `pnpm exec mnemocyte reembed` calls it.
+Create a client with the new embedder for it. While the switch runs, the
+installation keeps its old model: search uses the old embeddings, the app
+keeps running on the old embedder, and the new client's other methods throw
+`"CONFIG"`. [postgres.md](./postgres.md#switch-embedding-models) has the
+steps and what they lock.
+
+- `status` is `"done"` once the installation uses the new model,
+  `"ready"` when `swap: false` stopped it with every memory re-embedded,
+  `"partial"` when memories remain (after `maxBatches`, or when writes
+  kept arriving), and `"planned"` for a dry run, which also returns
+  `characters`, the length of the contents to embed.
+- Call it again to continue: a run that stopped, for an embedder error,
+  an abort or `maxBatches`, resumes with the memories still on the old
+  model. `maxBatches` lets a scheduled function with a time limit do a
+  share per call.
+- When the installation already uses the client's model and size, it
+  re-embeds only the memories still on another one.
+- A switch to another model in progress throws `"CONFIG"`
+  (`"REEMBED_IN_PROGRESS"`); finish it with its embedder, or cancel it.
+- Memories exist but the installation records no model: `"MIGRATION"`
+  (`"INSTALLATION_INVALID"`). Any `add` or `search` with the current
+  embedder records it.
+- The in-memory backend and custom stores throw `"CONFIG"`.
+- It needs `allNamespaces: true` and is not on bound clients.
+
+`experimental.cancelReembed({ allNamespaces: true })` drops the switch in
+progress and returns `{ cancelled, target }`. Both are experimental, so
+their inputs and results may change in a minor release.
+
 ## Retrieval tuning
 
 ```ts
@@ -989,6 +1039,7 @@ try {
 | | `MODEL_MISMATCH` | The embedder's model differs from the one the installation recorded. |
 | | `TEXT_SEARCH_CONFIG_MISMATCH` | `migrate`'s `textSearchConfig` differs from the installation's. |
 | | `INSTALLATION_ELSEWHERE` | `migrate` would make a fresh install in `schemaName`, but the connection already finds Mnemocyte's tables in another schema. |
+| | `REEMBED_IN_PROGRESS` | `experimental.reembed` runs with another embedder than the switch in progress. |
 | `CONFLICT` | `KEY_IN_USE` | An update's key is already used in the memory's scope. |
 | | `HAS_DEPENDENTS` | `delete` with `dependents: "reject"` (the default), `deleteScope` or `prune` would remove a memory that others are consolidated into. |
 | | `HIDDEN_DEPENDENTS` | `dependents: "restore"` or `"delete"` meets a memory consolidated into the target that is not visible at the scope. |
@@ -996,7 +1047,7 @@ try {
 | `MIGRATION` | `SCHEMA_MISSING` | Mnemocyte tables or columns are missing or out of date. Run `migrate`. |
 | | `SCHEMA_UNRECOGNIZED` | The tables match no migration, `mnemocyte_migrations` has gaps, or the keyword column was changed by hand. |
 | | `SCHEMA_NEWER` | A newer Mnemocyte migrated the database. |
-| | `INSTALLATION_INVALID` | The `mnemocyte_meta` installation row holds a value Mnemocyte cannot use, or is missing while the embedding column has no size to write it from. |
+| | `INSTALLATION_INVALID` | The `mnemocyte_meta` installation row holds a value Mnemocyte cannot use, or is missing while the embedding column has no size to write it from; or `experimental.reembed` finds memories but no recorded model. |
 | | `MIXED_MODELS` | Stored memories hold more than one embedding model. |
 | | `PGVECTOR_UNAVAILABLE` | pgvector is missing, older than 0.8.0, or cannot be created. |
 | | `MIGRATION_FAILED` | A migration failed and was rolled back. |
@@ -1018,15 +1069,18 @@ exports of `mnemocyte/store/test`, and the CLI's commands, flags and exit
 codes, and the fields and codes of its
 [`--json` output](./cli.md#json-output). It does not cover:
 
-- anything under `experimental` (`experimental.findDuplicatesPage` and
-  `experimental.contextWithMemories`), which may change or go in a minor
+- anything under `experimental` (`experimental.findDuplicatesPage`,
+  `experimental.contextWithMemories`, `experimental.reembed` and
+  `experimental.cancelReembed`), which may change or go in a minor
   release, together with the types that describe it:
   `FindDuplicatesPageInput`, `BoundFindDuplicatesPageInput`,
   `DuplicatePage`, `ContextWithMemoriesInput`,
   `BoundContextWithMemoriesInput`, `ContextWithMemoriesResult`,
+  `ReembedInput`, `ReembedProgress`, `ReembedResult`,
+  `CancelReembedInput`, `CancelReembedResult`,
   `ExperimentalMemoryClient`, `BoundExperimentalMemoryClient`, and the
-  `"findDuplicatesPage"` and `"contextWithMemories"` members of
-  `MnemocyteOperation`;
+  `"findDuplicatesPage"`, `"contextWithMemories"`, `"reembed"` and
+  `"cancelReembed"` members of `MnemocyteOperation`;
 - error messages and the CLI's output text, including `message` in its
   JSON; branch on `code` and `reason`, and on exit codes;
 - the exact wording of `context()` output. The formats, the guarantee that

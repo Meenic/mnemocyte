@@ -154,10 +154,10 @@ to its PR are listed; entities wait in its Later list.
   the models, the judge and the retrieval settings, so anyone can repeat
   a run. Each item that changes what is saved or found names the number
   it should move.
-- **Re-embedding.** A supported switch to another embedding model, of
-  the same size or another: vectors written in batches outside any
-  transaction, resumable, with search on the old model until the switch
-  completes.
+- **Re-embedding.** Landed (decision 114): `mnemocyte reembed` and
+  `experimental.reembed` switch Postgres and libSQL installations to
+  another embedding model, of the same size or another; see
+  [features/postgres.md](./features/postgres.md#re-embedding).
 - **Superseding during extraction.** Extraction may name memories it was
   shown that a new fact replaces, and Mnemocyte supersedes them through
   `consolidate` in the exact bound scope, so a changed fact no longer

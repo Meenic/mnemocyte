@@ -2,8 +2,8 @@
 
 `mnemocyte` is a command that ships with the package. It writes a starting
 memory file, creates and upgrades the Postgres schema, checks an
-installation, prints the schema as SQL or as a Drizzle schema, and changes
-the keyword search language. It uses the memory client your
+installation, prints the schema as SQL or as a Drizzle schema, changes
+the keyword search language and switches the embedding model. It uses the memory client your
 app already exports, so the command and the app share one database client
 and one embedder.
 
@@ -549,6 +549,49 @@ Changed keyword search from "english" to "simple". Restart other app processes s
   `drizzle-kit generate` instead. Changing the column here leaves
   drizzle-kit's schema file behind.
 
+## `reembed`
+
+```bash
+pnpm exec mnemocyte reembed [--config <path>] [--yes] [--dry-run] [--stop-before-swap] [--cancel] [--schema <name>]
+```
+
+Switches the installation to the embedding model of your memory file,
+whether it has the same size or another, on Postgres and libSQL. Change the
+embedder in `memory.ts` first, then run it before you deploy the app with
+that file. It is [`experimental.reembed`](./api.md#switch-embedding-models-experimental)
+with the store and embedder from the memory file. How the switch works,
+and what it locks, is in
+[switch embedding models](./postgres.md#switch-embedding-models).
+
+```txt
+Using memory.ts
+Switch from "text-embedding-3-small" (1536 dimensions) to "text-embedding-3-large" (3072 dimensions): 12000 memories (1,804,233 characters) to re-embed. Mnemocyte adds a column for the new model and fills it in batches while the app keeps running on the old one; search stays on the old model until the swap. On Postgres the new vector index is built with CREATE INDEX CONCURRENTLY, and the swap holds an ACCESS EXCLUSIVE lock on the memories table for a moment. Continue? [y/N] y
+Re-embedded 1000 memories.
+...
+Re-embedded 12000 memories. Building the vector index for the new model.
+Swapping the new embeddings in.
+Switched to "text-embedding-3-large" (3072 dimensions); re-embedded 12000 memories. Deploy the app with the new embedder now: until they restart, processes on the old model can write memories that the next mnemocyte reembed re-embeds.
+```
+
+- It asks first. `--yes` (`-y`) answers yes, for CI; without it and
+  without a terminal to ask on, it changes nothing and exits 1.
+- **`--dry-run`** counts the memories to re-embed and their characters,
+  so you can estimate what the embedding calls cost, and changes nothing.
+- **It resumes.** If it stops (an embedder error, Ctrl+C, a lost
+  connection), run it again: memories already re-embedded are skipped.
+- **`--stop-before-swap`** re-embeds every memory but leaves search on
+  the old model. Run `reembed` again without it, for example as a step of
+  your deploy, to swap.
+- **`--cancel`** drops the switch in progress. The installation's own
+  embeddings were never changed.
+- With the memory file already on the installation's model, it re-embeds
+  only the memories still on another model, such as ones a process that
+  kept the old model wrote after the swap.
+- It exits 1 when memories are left on another model because writes kept
+  arriving; run it again.
+- It needs a memory file: without one there is no embedder. Every
+  migration must be applied first.
+
 ## JSON output
 
 `check --json`, `migrate --dry-run --json` and
@@ -627,8 +670,9 @@ pnpm exec mnemocyte check --json
 
   The notes are `SCHEMA_UNTRACKED` (a current schema installed without
   `migrate`), `INSTALLATION_ROW_MISSING` (no `installation` row yet; the
-  first `add` or `search` writes it) and `MODEL_NOT_RECORDED` (an empty
-  installation).
+  first `add` or `search` writes it), `MODEL_NOT_RECORDED` (an empty
+  installation) and `REEMBED_IN_PROGRESS` (a [`reembed`](#reembed) switch
+  has not finished).
 
 `migrate --dry-run --json` prints the plan, with the same fields as
 [`migrate()`](./postgres.md#what-migrate-does) returns:
@@ -682,7 +726,7 @@ Good to know:
 | Code | Meaning |
 |---|---|
 | 0 | Done; `check` found no problem; `init` also when it left existing files as they were. |
-| 1 | `check` found a problem, `migrate` or `text-search` failed, pgvector was not enabled, the rewrite was not confirmed, or the memory file's client does not see the change made over the command's own connection. |
+| 1 | `check` found a problem, `migrate`, `text-search` or `reembed` failed, pgvector was not enabled, the rewrite or re-embedding was not confirmed, `reembed` left memories on another model, or the memory file's client does not see the change made over the command's own connection. |
 | 2 | The command could not run: an unknown flag, no memory file and no `DATABASE_URL`, a memory file that does not load, no readable `package.json` for `init`, a file `generate` would not replace, for `check` a database it cannot read, or, for a [store that cannot migrate](#stores-that-cannot-migrate), no URL variable, no driver package or a URL that reaches another installation. |
 
 Errors go to standard error as `mnemocyte: <message>`, followed by the

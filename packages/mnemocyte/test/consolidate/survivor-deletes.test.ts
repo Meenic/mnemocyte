@@ -80,7 +80,11 @@ describe("experimental", () => {
 	test("no longer has the consolidate alias", () => {
 		const memory = inMemoryClient();
 		const members = ["contextWithMemories", "findDuplicatesPage"];
-		expect(Object.keys(memory.experimental).sort()).toEqual(members);
+		expect(Object.keys(memory.experimental).sort()).toEqual([
+			"cancelReembed",
+			...members,
+			"reembed",
+		]);
 		expect(
 			Object.keys(memory.for(testScope("alias")).experimental).sort(),
 		).toEqual(members);

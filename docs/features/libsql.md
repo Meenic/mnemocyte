@@ -103,7 +103,7 @@ transaction keeps the lock across `await`s, and another write that starts
 meanwhile fails at once with `SQLITE_BUSY`; a busy timeout cannot help,
 because waiting blocks the thread that holds the lock (9 of 10 concurrent
 transactions failed in a probe, with or without `timeout`). Only `migrate`
-uses one.
+and the swap of a [re-embedding](#re-embedding) use one.
 
 The foreign key on `superseded_by` is on by default in libSQL
 (`PRAGMA foreign_keys` is 1); the guards above do not depend on it.
@@ -143,6 +143,35 @@ transaction. There is no adoption: tables without rows in
 `inspectInstallation` returns the Postgres report shape with
 `pgvectorVersion: null` and `sqliteVersion` (`sqlite_version()`), which is
 how `check` tells the backends apart.
+
+## Re-embedding
+
+The switch of [postgres.md](./postgres.md#re-embedding), with libSQL's
+statements (`db/libsql/reembed.ts`):
+
+- **start** is one write batch: `ALTER TABLE … ADD COLUMN embedding_next
+  F32_BLOB(n)` and the `reembed` row of `mnemocyte_meta`. SQLite adds a
+  nullable column without touching the rows.
+- **pending** reads `"id" > ?` in text order, which is id order for
+  lower-case UUIDs, through the primary key's index. **write** is one
+  write batch of one `UPDATE … RETURNING` per memory, with the same
+  `content =` check.
+- There is no vector index, so **prepareSwap** does nothing.
+- **swap** is an interactive write transaction, the store's second use of
+  one after `migrate`: it reads whether a memory is pending (and commits
+  nothing if so), then `DROP COLUMN embedding`, `RENAME COLUMN
+  embedding_next TO embedding` and the meta rows. SQLite's `DROP COLUMN`
+  rewrites the table to purge the column's data, holding the write lock
+  meanwhile; it is allowed because no index, trigger or view names
+  `embedding`.
+- **cancel** is one write batch: `DROP COLUMN embedding_next` (a rewrite
+  too), the labels set back and the row deleted.
+
+libSQL does not check a vector's length against `F32_BLOB(n)` (an 8-float
+blob goes into `F32_BLOB(12)`), so after a switch to another size a
+process still on the old model stores its memories, and
+`vector_distance_cos` then fails searches of their scope ("vectors
+must have the same length") until a repair run re-embeds them.
 
 ## Search
 

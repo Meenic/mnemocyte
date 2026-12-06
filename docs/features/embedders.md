@@ -22,14 +22,16 @@ integer (`"CONFIG"`). Every call's output must have one vector per input,
 each of length `dimensions`, with finite components and at least one
 non-zero component; otherwise `"EMBEDDING"`.
 
-`options` is always passed. `purpose` is `"document"` from `add`, `addMany`
-and `update` (when the content changes) and `"query"` from `search` and
+`options` is always passed. `purpose` is `"document"` from `add`, `addMany`,
+`update` (when the content changes) and `experimental.reembed`, and
+`"query"` from `search` and
 `context`; `findDuplicates` and `consolidate` do not embed. Providers with
 asymmetric models embed the two differently (Voyage and NVIDIA NIM
 `input_type`, Jina `task`, prefixes such as nomic's `search_query: `), and
 retrieval quality depends on using the right one. An embedder may ignore it.
 
-`addMany` calls the embedder with at most `maxBatch` texts at a time
+`addMany` and each batch of `experimental.reembed` call the embedder with
+at most `maxBatch` texts at a time
 (`DEFAULT_MAX_BATCH`, 100, when unset; `embedMany` in
 `memory/embeddings.ts`), one call after another so a large batch does not
 run many requests against the provider's rate limit at once. Providers cap a

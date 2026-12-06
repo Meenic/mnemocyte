@@ -135,6 +135,8 @@ export function createScopedClient(
 				core.experimental.findDuplicatesPage(
 					withScopeNamespace(input, namespace) as FindDuplicatesPageInput,
 				),
+			reembed: (input) => core.experimental.reembed(input),
+			cancelReembed: (input) => core.experimental.cancelReembed(input),
 		},
 	};
 	return attachMemoryClientInternals(client, context.internals);

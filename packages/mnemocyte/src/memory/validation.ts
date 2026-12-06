@@ -221,7 +221,7 @@ const FILTER_FIELDS = {
 	includeExpired: true,
 } as const;
 
-/** The `createdAt` bounds of `search`, `list` and `context` (decision 40). */
+/** The `createdAt` bounds of `search`, `list` and `context`. */
 const CREATED_FIELDS = {
 	createdBefore: true,
 	createdAfter: true,
@@ -384,7 +384,7 @@ const INPUT_KEYS: Readonly<Record<CheckedInput, readonly string[]>> = {
 	}),
 };
 
-/** Keys `search` took before 1.0, by their current name (decision 40). */
+/** Keys `search` took before 1.0, by their current name. */
 const RENAMED_SEARCH_FILTERS: Readonly<Record<string, string>> = {
 	before: "createdBefore",
 	after: "createdAfter",

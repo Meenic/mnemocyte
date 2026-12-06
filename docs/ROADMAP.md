@@ -19,7 +19,7 @@ on 2026-11-20, 1.3.0 on 2026-11-21, 1.4.0 on 2026-11-24, 1.5.0 on
 on 2026-11-27. What each release changed is in
 [CHANGELOG.md](../CHANGELOG.md) and
 [packages/mcp/CHANGELOG.md](../packages/mcp/CHANGELOG.md), and why is in
-the ARCHITECTURE.md decisions. The finished queue that led to 1.0 (phases
+[DECISIONS.md](./DECISIONS.md). The finished queue that led to 1.0 (phases
 0 to 4) is in the [roadmap at v1.0.1](https://github.com/Meenic/mnemocyte/blob/v1.0.1/docs/ROADMAP.md).
 
 ## Docs trim
@@ -49,7 +49,7 @@ after.
   the first PR after a release move its items out. Findings that lived
   only in a Landed note moved to decisions 54, 107 and 112,
   `features/ai-sdk.md` and DEVELOPMENT.md ("Conventions", "Releasing").
-- [ ] `docs/split-decisions`: move the decision log out of
+- [x] `docs/split-decisions`: move the decision log out of
   ARCHITECTURE.md, which keeps the target design (its first 308 lines,
   about 2,200 words). Numbers and text stay, so a bare "decision N"
   keeps working. Update what names ARCHITECTURE.md as the home of the
@@ -66,6 +66,15 @@ after.
   file per decision, as Backstage
   (`docs/architecture-decisions/adr001-add-adr-log.md`) and adr-tools
   (`doc/adr` by default) do.
+  Decided: one `docs/DECISIONS.md`. Landed: ARCHITECTURE.md went from
+  2,841 lines and 26,395 words to 309 lines and 2,209 words, and
+  DECISIONS.md has 2,538 lines and 24,247 words. The decisions moved
+  unchanged except three that pointed at a design section "above", which
+  now name ARCHITECTURE.md. Docs that cited "ARCHITECTURE decision N" now
+  say "decision N" or link DECISIONS.md. Decision references were removed
+  from code comments in `packages/*/src` (17, two of them in
+  `packages/release`), the tests (3) and the workflows (4), and AGENTS.md
+  ("Documentation") now says comments cite no decision.
 - [ ] `docs/trim-features`: `docs/features/*.md` describe what the code
   does now. Release-by-release history, such as which versions mapped
   which key index name, moves to the changelog or a decision, and a line

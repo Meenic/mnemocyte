@@ -70,13 +70,13 @@ with `new Headers()` so a name or value `fetch` would reject throws
 and has no `cause`, since the `TypeError` quotes the value), and copies it
 with lower-cased names. The embedder spreads its own key header after it
 and `createFetchEmbedder` adds `content-type` last, so those two replace a
-caller's copy (decision 43 in [ARCHITECTURE.md](../ARCHITECTURE.md)). Any
+caller's copy (decision 43 in [DECISIONS.md](../DECISIONS.md)). Any
 other header, including `authorization` on `googleEmbedder`, is sent as
 given.
 
 Every HTTP embedder also takes `fetch`, typed `typeof globalThis.fetch`
 like the AI SDK's `FetchFunction`, for tests and proxies (decision 44 in
-[ARCHITECTURE.md](../ARCHITECTURE.md)). `resolveFetch` accepts a function
+[DECISIONS.md](../DECISIONS.md)). `resolveFetch` accepts a function
 or `undefined` and throws `"CONFIG"` for anything else at creation.
 `createFetchEmbedder` sends every request through it with a string URL and
 a `RequestInit` (`method`, `headers`, `body` and the call's `signal`), so
@@ -140,7 +140,7 @@ is `createHttpEmbedder` with OpenAI's defaults:
 `mnemocyte/embedders/voyage`, `/cohere` and `/google` (also re-exported
 from `mnemocyte/embedders`), each a `createFetchEmbedder` with its
 provider's request and response (decision 29 in
-[ARCHITECTURE.md](../ARCHITECTURE.md)).
+[DECISIONS.md](../DECISIONS.md)).
 
 | | Voyage | Cohere | Google (Gemini API) |
 |---|---|---|---|
@@ -179,7 +179,7 @@ provider's request and response (decision 29 in
 `mnemocyte/embedders/openrouter` (also re-exported from
 `mnemocyte/embedders`), a `createFetchEmbedder` for OpenRouter's
 OpenAI-shaped `POST {baseURL}/embeddings` (decisions 83 and 102 in
-[ARCHITECTURE.md](../ARCHITECTURE.md)).
+[DECISIONS.md](../DECISIONS.md)).
 
 - `apiKey` defaults to `OPENROUTER_API_KEY` and is sent as
   `authorization: Bearer …`; `baseURL` defaults to

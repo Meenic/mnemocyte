@@ -1,6 +1,6 @@
 # libSQL backend
 
-Current behavior of the libSQL backend (`mnemocyte/libsql`, ARCHITECTURE
+Current behavior of the libSQL backend (`mnemocyte/libsql`,
 decisions 62 to 70). Known problems are listed at the end.
 
 ## Files

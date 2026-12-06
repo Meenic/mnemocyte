@@ -388,7 +388,7 @@ jobs:
   # protocol Turso users connect with: batches travel as requests and the
   # server parses the SQL itself. The image is pinned by its commit-SHA tag
   # and digest, and bumped by hand: Dependabot's github-actions updates
-  # cover `uses:` references, not service images (decision 71).
+  # cover `uses:` references, not service images.
   libsql-remote:
     name: libSQL server integration
     needs: changes
@@ -436,7 +436,7 @@ jobs:
 
   # The contract over Neon's serverless driver (HTTP and the WebSocket Pool)
   # through the local Neon proxy, the setup Neon's local-development guide
-  # documents, in front of the pinned pgvector image (decision 76). The proxy
+  # documents, in front of the pinned pgvector image. The proxy
   # has no releases: its image is pinned by digest and bumped by hand, like
   # the sqld image above.
   neon-http:

@@ -23,7 +23,9 @@ plan to get there is `docs/ROADMAP.md`.
 
 - `docs/ROADMAP.md`: continue with the first unchecked item.
 - `docs/DEVELOPMENT.md`: what is built today, conventions, testing, releasing.
-- `docs/ARCHITECTURE.md`: the target design and the dated decisions behind it.
+- `docs/ARCHITECTURE.md`: the target design.
+- `docs/DECISIONS.md`: the dated decisions, by number. Read the ones your
+  item or a doc you read cites, not the whole log.
 - `docs/features/<area>.md` for the area you touch.
 - `README.md` and `docs/guide/` before changing anything users see.
 
@@ -96,7 +98,7 @@ plan to get there is `docs/ROADMAP.md`.
   recommendation. Then sum up the plan and wait for "go".
 - One roadmap item per branch and PR. The maintainer starts a fresh chat for
   each, so any decision, finding or follow-up goes into
-  `docs/ARCHITECTURE.md` (decisions) or `docs/ROADMAP.md` (work) in the same
+  `docs/DECISIONS.md` (decisions) or `docs/ROADMAP.md` (work) in the same
   PR, never only in chat.
 - Before reporting, run `pnpm checktypes`, `pnpm lint`, `pnpm test` and
   `pnpm build`. Say which ones ran.
@@ -158,9 +160,12 @@ the folder the package's scripts run in.
   pack` copies it into `packages/mnemocyte/` with those links turned into
   GitHub URLs (decision 74), so `docs/` does not need to ship.
   `docs/DEVELOPMENT.md` and `docs/features/*.md` describe what is built, for
-  contributors. `docs/ARCHITECTURE.md` holds
-  the target design and dated decisions and must never describe behavior the
-  code does differently. `docs/ROADMAP.md` is the work queue.
+  contributors. `docs/ARCHITECTURE.md` holds the target design and must
+  never describe behavior the code does differently. `docs/DECISIONS.md`
+  holds the numbered, dated decisions. A new one goes at the end; a later
+  change is a dated note in its decision, or a new decision that says which
+  one it supersedes, so "decision N" never changes meaning. Code comments
+  state the fact and cite no decision. `docs/ROADMAP.md` is the work queue.
   `CHANGELOG.md` records releases.
 - The tagline is "Memory for TypeScript AI apps." Keep it the same in
   `README.md`, the `packages/mnemocyte/package.json` description and the
@@ -178,6 +183,6 @@ the folder the package's scripts run in.
 - When a release ships, its finished items leave `docs/ROADMAP.md`. The
   first PR after the release (its tag exists by then) removes them, adds
   the release to the "Done" paragraph and links the roadmap at that tag.
-  Before removing a Landed note, check that its finding is in an
-  `ARCHITECTURE.md` decision or a `docs/features/` file, and move it there
+  Before removing a Landed note, check that its finding is in a
+  `DECISIONS.md` decision or a `docs/features/` file, and move it there
   if not; list what moved where in the PR.

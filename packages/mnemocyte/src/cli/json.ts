@@ -4,7 +4,7 @@ import { type CliIo, errorCauses } from "./io.js";
 
 /*
  * What `--json` prints. The field names, their types and the codes are part
- * of the CLI's semver promise; `message` text is not (decision 47).
+ * of the CLI's semver promise; `message` text is not.
  */
 
 /** Why `check` fails. A minor release may add codes. */

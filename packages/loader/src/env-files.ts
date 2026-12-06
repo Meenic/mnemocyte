@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 /**
  * The environment files read from the project, in order: Next.js's order
- * for these two (ARCHITECTURE decision 78). The `.env.$(NODE_ENV)` files
+ * for these two. The `.env.$(NODE_ENV)` files
  * are left out, since the bins run outside a mode.
  */
 export const ENV_FILE_NAMES: readonly string[] = [".env.local", ".env"];

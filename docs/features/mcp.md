@@ -1,6 +1,6 @@
 # MCP server
 
-How `@mnemocyte/mcp` (`packages/mcp/`) is built (ARCHITECTURE decisions
+How `@mnemocyte/mcp` (`packages/mcp/`) is built (decisions
 84 to 89). The user reference is [guide/mcp.md](../guide/mcp.md).
 
 ## Package

@@ -306,7 +306,8 @@ const RELAXED_SEARCH =
  * The search vector statement for `iterative_scan`: as the library sends it
  * for `relaxed_order` (in a materialized CTE whose rows are sorted again,
  * since a relaxed scan can return them slightly out of order); for
- * `strict_order` the query inside the CTE alone, as before decision 34.
+ * `strict_order` the query inside the CTE alone, as the library sent it
+ * before it used `relaxed_order`.
  */
 function vectorStatementFor(
 	vector: SqlStatement,

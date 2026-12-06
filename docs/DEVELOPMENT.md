@@ -77,7 +77,7 @@ packages/loader/        the private `@mnemocyte/loader` package: the env file or
 packages/release/       the private `@mnemocyte/release` package: the published packages' list, the changelog parser the site shares, and `release:prepare`, `release:notes` and `release:check`
 apps/site/              the website (Next.js), the private `@mnemocyte/site` package; rules in apps/site/AGENTS.md
 examples/               runnable scripts, the private `@mnemocyte/examples` package on "mnemocyte": "workspace:*"
-docs/                   the user guide, these contributor docs, ARCHITECTURE.md and ROADMAP.md
+docs/                   the user guide, these contributor docs, ARCHITECTURE.md, DECISIONS.md and ROADMAP.md
 scripts/                check-links.ts: relative links in the repository's Markdown
 package.json            the private workspace root: packageManager, Biome, github-slugger, TypeScript for scripts/, pass-through scripts
 tsconfig.json           types for the root scripts/ only
@@ -292,7 +292,7 @@ The core (`memory/client-core.ts`, `migrate.ts`, the CLI) talks to a
 backend through `MemoryStore` (`src/memory/store.ts`). It is the public
 `MemoryStoreV1` (`src/memory/store-v1.ts`, exported from
 `mnemocyte/store`) plus what only the first-party backends have
-(ARCHITECTURE decisions 61, 72 and 73):
+(decisions 61, 72 and 73):
 
 | Method | V1 | What it does |
 |---|---|---|
@@ -799,7 +799,7 @@ where pnpm runs the package's scripts; `docs/`, `examples/` and the root
   `filteredVectorSearch` is `"postfilter"`. Search results are checked by
   membership (sorted id sets, `toContain`, the top result in a scope with
   one match), never by a full order, since lexical scores differ by
-  backend (ARCHITECTURE decision 65).
+  backend (decision 65).
 - The libSQL contract (`test/contract/libsql.ts`,
   `describeLibsqlContract`) runs the shared contract through
   `libsqlStore`, the client itself and Drizzle on a database file under

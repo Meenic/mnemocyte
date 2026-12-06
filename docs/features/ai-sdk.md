@@ -8,7 +8,7 @@ an optional peer at `^7.0.135`; `src/ai-sdk.ts` and the files in
 (`src/ai-sdk/middleware.ts`), and `extractMemories`
 (`src/ai-sdk/extraction.ts`). The user guide is
 [guide/ai-sdk.md](../guide/ai-sdk.md); decisions 24, 26, 27 and 28 in
-[ARCHITECTURE.md](../ARCHITECTURE.md#decisions) record the choices below.
+[DECISIONS.md](../DECISIONS.md) record the choices below.
 
 ## Memory tools
 

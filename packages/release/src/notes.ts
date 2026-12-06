@@ -1,4 +1,4 @@
-// `pnpm release:notes`: a version's GitHub release text (decision 99): the
+// `pnpm release:notes`: a version's GitHub release text: the
 // intro, how to install a prerelease, each entry's bold lead-in under its
 // heading, a link to the full section and a compare link when there is an
 // earlier tag.

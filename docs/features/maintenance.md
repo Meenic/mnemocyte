@@ -148,8 +148,8 @@ HNSW recall is the only difference.
 ### Pages: `experimental.findDuplicatesPage`
 
 `experimental.findDuplicatesPage({ scope, …, batchSize = 500, cursor })`
-splits that scan by the memories whose neighbors it takes (ARCHITECTURE
-decision 35). A page takes the first `batchSize` (1 to 1,000) memories
+splits that scan by the memories whose neighbors it takes
+(decision 35). A page takes the first `batchSize` (1 to 1,000) memories
 that pass the filters with an id greater than the cursor's, in id order,
 and gives each the same nearest-neighbor search over every memory that
 passes them. It returns `{ pairs, nextCursor, compared }`, with
@@ -412,7 +412,7 @@ indexes.
 dryRun })` deletes the selected events strictly before `before`
 (`validatePruneAuditLogInput`: a selector as `prune` takes it, a valid
 `before`, `batchSize` 1 to 10,000). It is an explicit method that apps
-schedule, not a config option applied on writes (ARCHITECTURE decision 32).
+schedule, not a config option applied on writes (decision 32).
 It records no event of its own; observability reports the deleted count.
 `dryRun` counts with one `count(*)`.
 

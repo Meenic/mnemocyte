@@ -1,7 +1,7 @@
 name: Release
 
-# Releases publish from main after an approval (decisions 99 and 101): a
-# push to main publishes each package whose package.json version is not on
+# Releases publish from main after an approval: a push
+# to main publishes each package whose package.json version is not on
 # npm yet, once CI passes and the maintainer approves the npm environment;
 # then it tags the commit and creates the GitHub releases. A manual run is
 # always a dry run.
@@ -113,7 +113,7 @@ jobs:
     if: needs.plan.outputs.packages != '[]'
     uses: ./.github/workflows/ci.yml
     # Skips the Site job: the site is not in the npm tarball, and the
-    # release PR and the push to main already ran it (decision 59).
+    # release PR and the push to main already ran it.
     with:
       release: true
 

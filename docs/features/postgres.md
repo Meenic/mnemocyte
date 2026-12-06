@@ -634,7 +634,7 @@ loaded backend of `store: client`.
 EXISTS vector` (no `SCHEMA` clause, so pgvector's objects go into the first
 schema on `search_path`, normally `public`; with a [schema name](#schema-name)
 it runs before that schema is put on `search_path`). It is off by
-default (ARCHITECTURE decision 20): pgvector's control file is not marked
+default (decision 20): pgvector's control file is not marked
 `trusted`, so only a superuser, or a provider's admin role, may create it.
 
 - It runs only on the fresh-install path, after `pg_extension` shows
@@ -656,7 +656,7 @@ default (ARCHITECTURE decision 20): pgvector's control file is not marked
 ## Schema name
 
 `postgresStore({ client, schemaName })` keeps the tables in one schema
-(ARCHITECTURE decision 51). The code is in `src/db/tables.ts`.
+(decision 51). The code is in `src/db/tables.ts`.
 
 - **Validation.** `assertSchemaName` runs when `postgresStore` is called:
   `^[a-z_][a-z0-9_]*$`, at most 63 characters (Postgres truncates a longer
@@ -741,7 +741,7 @@ default (ARCHITECTURE decision 20): pgvector's control file is not marked
 `content_tsv` is `to_tsvector('<config>'::regconfig, content)`, a stored
 generated column with a GIN index. The configuration (`english` by
 default) is chosen at install time and can be changed later by a rewrite
-(ARCHITECTURE decision 50). The code is in `src/db/text-search.ts` and
+(decision 50). The code is in `src/db/text-search.ts` and
 `src/db/migrations/text-search.ts`.
 
 - **Named, never the default.** Postgres accepts only immutable functions
@@ -1009,8 +1009,8 @@ interface SqlExecutor {
   `set_config(…, true)` in one statement applies to the later ones.
 - The Neon HTTP adapter (`neonHttpExecutor` in `src/sql/neon-http.ts`)
   wraps the `neon()` function of `@neondatabase/serverless` 1.x in an
-  executor with `query` and `batch` and no `transaction` (ARCHITECTURE
-  decision 76). `query` is `sql.query(text, params, options)`, one HTTP
+  executor with `query` and `batch` and no `transaction`
+  (decision 76). `query` is `sql.query(text, params, options)`, one HTTP
   request. `batch` is `sql.transaction([sql.query(…), …], options)`: the
   queries are lazy thenables that send nothing until awaited, so the
   transaction sends them all in one request, which Neon runs as one
@@ -1061,7 +1061,7 @@ interface SqlExecutor {
   `PostgresJsDatabase` type does not declare; an instance annotated with it
   passes `db.$client` or lets `drizzle()` infer its type. `drizzleStore(db)`
   and `mnemocyte/stores/drizzle`, which accepted that annotation, were
-  removed for 1.0 (ARCHITECTURE decision 38).
+  removed for 1.0 (decision 38).
 - TLS, pool size, timeouts and `prepare` are whatever the caller configured.
   `unsafe` does not create named prepared statements, so transaction-mode
   poolers work as they are.
@@ -1083,7 +1083,7 @@ stay free of driver imports (a package test checks this). It returns the
 client tagged with its driver, unwrapped from Drizzle, or `undefined`;
 `executorFor` (`src/sql/clients.ts`) then wraps it in its adapter, and
 `toSqlExecutor` is the two in a row. Checks run in a fixed order and the
-first match wins (ARCHITECTURE decisions 21 and 23):
+first match wins (decisions 21 and 23):
 
 1. postgres.js: a function with `unsafe` and `begin` (or `savepoint`, a
    transaction's `sql`) → `postgresJs`. The top-level `sql` has `begin` on

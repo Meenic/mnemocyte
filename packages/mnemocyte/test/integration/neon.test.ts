@@ -141,8 +141,8 @@ describe.skipIf(skip)("Neon HTTP outside the contract", () => {
 /**
  * `mnemocyte migrate`, `check` and `text-search` through `main` with a
  * memory file whose store is `neon()`: the CLI opens Neon's `Pool` on
- * `DATABASE_URL_UNPOOLED`, or `DATABASE_URL` without it (ARCHITECTURE
- * decision 77). The file takes its client from `globalThis`, so it imports
+ * `DATABASE_URL_UNPOOLED`, or `DATABASE_URL` without it.
+ * The file takes its client from `globalThis`, so it imports
  * nothing. The CLI imports the same `@neondatabase/serverless` copy as this
  * file, so its `Pool` gets the `neonConfig` set above. Everything goes into
  * a schema of its own, dropped at the end.

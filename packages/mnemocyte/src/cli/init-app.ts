@@ -3,7 +3,7 @@ import { basename, extname, join, relative } from "node:path";
 
 // What `init` reads of the app itself: whether it is a Next.js app, where
 // its memory file goes, and the Drizzle client it already has. Detection
-// reads text and runs nothing (ARCHITECTURE decision 98).
+// reads text and runs nothing.
 
 /**
  * The `drizzle-orm/<driver>` subpaths whose `db` Mnemocyte takes as

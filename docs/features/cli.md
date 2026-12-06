@@ -59,7 +59,7 @@ commands in process with a recording `CliIo` (`test/cli/io.ts`). Only
 
 ## Loading the memory file
 
-The CLI has no config format of its own (ARCHITECTURE decision 20): it
+The CLI has no config format of its own (decision 20): it
 imports the app's memory file and reads the store and embedder that
 `createMemory` attached under `Symbol.for("mnemocyte.memory-client")`
 (`readMemoryClientInternals`), the same way `migrate({ memory })` does. A
@@ -184,8 +184,8 @@ driver, a `batch`-only `SqlExecutor`) cannot run `migrate()` or
 gets `{ direct: true }` and, when the loaded store has a
 `directConnection` (see
 [postgres.md](./postgres.md#client-detection)), returns a `DirectTarget`
-from `openDirectTarget` instead of the memory target (ARCHITECTURE
-decision 77). `check` does not pass the option: it only reads, which
+from `openDirectTarget` instead of the memory target
+(decision 77). `check` does not pass the option: it only reads, which
 works over HTTP, and reading through the app's own client is what says
 whether the app will work.
 
@@ -259,7 +259,7 @@ nothing, so it takes only `--dry-run`, `--embedder` and `--db`
   it is the in-memory file (the maintainer's choices, decision 37). A
   PGlite file without `@electric-sql/pglite-pgvector` listed gets an
   install hint too, in the package manager the lockfile names.
-- **The app's client** (ARCHITECTURE decision 98). `findDrizzleClients`
+- **The app's client** (decision 98). `findDrizzleClients`
   (`src/cli/init-app.ts`) reads, in `clientCandidates` order, every
   `.ts`, `.mts`, `.js` and `.mjs` file directly in `CLIENT_DIRECTORIES`
   (`src/db`, `db`, `src/lib/db`, `lib/db`, `src/server/db`, `server/db`),
@@ -406,7 +406,7 @@ With the `DATABASE_URL` target and no `--dimensions`, the runner's
 `"VALIDATION"` for a fresh install becomes exit 2 naming `--dimensions`
 (`withDimensionsHint`). An in-memory client prints a note and returns 0.
 
-`--dry-run --sql` (ARCHITECTURE decision 109) calls the internal
+`--dry-run --sql` (decision 109) calls the internal
 `MemoryStore.migrationSql`, which only the Postgres store and a lazy
 Postgres store have, with `createExtension: true` and the dimensions
 `migrate` would use (`embedderDimensions` for a memory or direct target,
@@ -486,7 +486,7 @@ message.
 ## `text-search`
 
 `textSearchTarget` calls the public `setTextSearchConfig()`
-(ARCHITECTURE decision 50):
+(decision 50):
 
 1. A dry run, which checks the name against the database and the schema
    (every migration applied) under the migration advisory lock, and says
@@ -528,7 +528,7 @@ names fold to lower case, a `pg_catalog.` prefix is dropped), because
 ## `generate`
 
 `generateCommand` writes the tables as a Drizzle schema for an app whose
-migrations drizzle-kit runs (ARCHITECTURE decision 52). `--adapter` is
+migrations drizzle-kit runs (decision 52). `--adapter` is
 required and `drizzle` is its only value, so another format can be added
 without changing what the bare command means.
 
@@ -584,7 +584,7 @@ without changing what the bare command means.
 
 `check --json`, `migrate --dry-run --json` and
 `text-search <name> --dry-run --json` print one result instead of the text
-(ARCHITECTURE decision 47). The shapes are the types in
+(decision 47). The shapes are the types in
 `src/cli/json.ts`: `CheckJson`, `MigratePlanJson`, `TextSearchPlanJson` and
 `ErrorJson`.
 

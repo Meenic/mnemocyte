@@ -64,8 +64,8 @@ export type DetectedClient =
 
 /**
  * The connection the CLI opens for `migrate` and `text-search` when the
- * memory file's client has no interactive transactions (ARCHITECTURE
- * decision 77): a Neon `Pool` for Neon's HTTP driver, the `postgres`
+ * memory file's client has no interactive transactions:
+ * a Neon `Pool` for Neon's HTTP driver, the `postgres`
  * package for a `batch`-only {@link SqlExecutor}.
  */
 export type DirectConnection = "neon" | "postgres";
@@ -249,7 +249,7 @@ function nodePostgresClientError(subject: ClientSubject): MnemocyteError {
 
 /**
  * Recognise a database client by its shape. Reads properties only and
- * imports no driver. Checks run in this order (ARCHITECTURE decision 21):
+ * imports no driver. Checks run in this order:
  *
  * 1. postgres.js: a function with `unsafe` and `begin` (or `savepoint`).
  * 2. Neon's HTTP driver: a function with `query` and `transaction`.

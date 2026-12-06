@@ -1056,7 +1056,7 @@ function duplicateFilters(
  * neighbors than exist. A relaxed scan can return a memory's neighbors
  * slightly out of order; unlike {@link vectorSearch} it needs no CTE that
  * sorts them again, because the pairs are thresholded, grouped and sorted
- * afterwards (decision 34).
+ * afterwards.
  */
 export async function findDuplicatePairs(
 	db: SqlExecutor,
@@ -1470,7 +1470,7 @@ const HNSW_MAX_EF_SEARCH = 1000;
  * HNSW is used, but pgvector's cost estimate grows the HNSW scan's startup
  * cost with `ef_search`, so the planner can switch to a sequential or
  * scope-index scan and sort, which is exact but about 100 times slower; the
- * value at which it switches depends on the table (decision 33,
+ * value at which it switches depends on the table (see
  * docs/features/postgres.md#filtered-vector-search).
  */
 export function hnswEfSearch(limit: number): number {
@@ -1494,7 +1494,7 @@ export function hnswEfSearch(limit: number): number {
  *
  * `relaxed_order` keeps rows a later pass of the scan finds closer than
  * rows it already returned, where `strict_order` drops them, so it returns
- * more of the exact nearest rows (decision 34), but slightly out of order.
+ * more of the exact nearest rows, but slightly out of order.
  * The query therefore runs in a materialized CTE and its rows are sorted
  * again; `+ 0` keeps Postgres 17+ from treating the CTE's output as already
  * sorted. The CTE does not change the plan inside it, and pgvector's cost

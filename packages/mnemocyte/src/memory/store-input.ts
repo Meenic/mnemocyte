@@ -18,7 +18,7 @@ import {
  * Resolve the `store` of `createMemory` or `migrate`: a store config from
  * `postgresStore()` or `libsqlStore()` first, then a libSQL client (or a
  * Drizzle instance over one), then a Postgres client, each recognised by
- * shape (ARCHITECTURE decisions 21 and 23).
+ * shape.
  *
  * A client gets a lazy store whose backend is imported on its first call;
  * a dynamic `import()` keeps the backend out of the root entry, where

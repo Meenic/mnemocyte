@@ -18,8 +18,8 @@ interface MemoryScope {
 }
 ```
 
-`entityId` is who a memory is about and `agentId` who holds it (ARCHITECTURE
-decision 17). `validateScope` (`memory/validation.ts`) rejects a key other than the four
+`entityId` is who a memory is about and `agentId` who holds it
+(decision 17). `validateScope` (`memory/validation.ts`) rejects a key other than the four
 fields, checks each field is a non-empty string and returns a detached `StoreScope` with `null` for an
 omitted agent or session. Records carry that `scope` (`MemoryRecordScope`).
 
@@ -265,7 +265,7 @@ It records no audit event: one would bring the erased entity id back.
 
 ## Lifecycle
 
-The client has no `close()` (ARCHITECTURE decision 19). Since the
+The client has no `close()` (decision 19). Since the
 `SqlExecutor` change the caller owns the database client and Mnemocyte holds
 no connections or timers, so there is nothing to release; the in-memory
 store is garbage-collected with the client. `MemoryStore.close` and the

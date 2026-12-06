@@ -22,7 +22,7 @@ in v1, analytics.
 
 The site is the private workspace package `@mnemocyte/site` in
 `apps/site/` of the library's repository. Things that are run or deployed
-go under `apps/`, libraries under `packages/` (ARCHITECTURE.md, decision
+go under `apps/`, libraries under `packages/` (docs/DECISIONS.md, decision
 53).
 
 It stays in this repository because the docs pages render
@@ -249,9 +249,9 @@ Rendered from `../../docs/guide/*.md` with Fumadocs. `getting-started.md` is
   heading from the body, since the layout renders the title.
 - **Rewrite links:**
   - `./api.md#scopes` → `/docs/api#scopes`
-  - `../ROADMAP.md`, `../DEVELOPMENT.md`, `../ARCHITECTURE.md` and
-    `../../CHANGELOG.md` → `/changelog` for the changelog, GitHub blob URLs
-    for the rest
+  - `../ROADMAP.md`, `../DEVELOPMENT.md`, `../ARCHITECTURE.md`,
+    `../DECISIONS.md` and `../../CHANGELOG.md` → `/changelog` for the
+    changelog, GitHub blob URLs for the rest
   - Heading anchors must match GitHub's slugs, because the guides link to
     them. Test a few, such as `#4-write-memoryts` and
     `#use-ollama-instead-of-openai`.

@@ -6,7 +6,7 @@ import { DEFAULT_TABLES, type PostgresTables, regclass } from "./tables.js";
 /**
  * The text search configuration `0003` and the default fresh install give
  * `content_tsv`. Changing it rewrites the table, so it stays the default for
- * new installs too (decision 50).
+ * new installs too.
  */
 export const DEFAULT_TEXT_SEARCH_CONFIG = "english";
 

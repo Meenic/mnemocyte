@@ -13,7 +13,7 @@ import { CliError, type CliIo, EXIT_USAGE } from "./io.js";
  * A memory file whose store has no interactive transactions (Neon's HTTP
  * driver, a `batch`-only `SqlExecutor`): `migrate` and `text-search` open a
  * connection of their own and take the dimensions and the schema name from
- * the memory file (ARCHITECTURE decision 77).
+ * the memory file.
  */
 
 /** The variables a direct connection reads its URL from. */

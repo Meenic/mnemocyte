@@ -244,7 +244,7 @@ function batchOnly(inner: SqlExecutor): SqlExecutor {
 /**
  * A memory file whose store is a `batch`-only `SqlExecutor`: `migrate` and
  * `text-search` connect on `DATABASE_URL` with the `postgres` package and
- * the file's dimensions and schema (ARCHITECTURE decision 77). The file
+ * the file's dimensions and schema. The file
  * takes its client from `globalThis`, so it imports nothing. Everything
  * goes into a schema of its own, dropped at the end.
  */

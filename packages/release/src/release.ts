@@ -112,7 +112,7 @@ export function versionUrl(
 		: `${REPOSITORY_URL}/releases/tag/${tag}`;
 }
 
-/** A file in the repository on GitHub, on main, as decision 74 links. */
+/** A file in the repository on GitHub, on main. */
 export function blobUrl(path: string): string {
 	return `${REPOSITORY_URL}/blob/main/${path}`;
 }

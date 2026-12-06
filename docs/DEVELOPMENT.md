@@ -435,6 +435,15 @@ backend loads. `test/memory/capabilities.test.ts` and
 - Driver errors are mapped to `MnemocyteError`: missing tables or columns
   become `"MIGRATION"` with reason `"SCHEMA_MISSING"`, everything else `"DB"`.
 - `@types/node` stays on the major of the minimum supported Node version.
+- Public JSDoc: an `@example` on every `MemoryClient` method, and
+  `@throws` naming the class in braces with the code and reason in the
+  text (`{MnemocyteError} "CONFLICT" with reason "KEY_IN_USE"`). Codes any
+  method can throw (`VALIDATION`, `ABORTED`, `DB`, `MIGRATION`,
+  `EMBEDDING`, `TIMEOUT`, the `CONFIG` mismatches) are listed once on the
+  `MemoryClient` interface, and a method's `@throws` lists only its own.
+  `BoundMemoryClient` methods keep their `{@link MemoryClient.x}` pointer
+  instead of examples, and `@param` is skipped where it repeats the input
+  type's field docs.
 
 ## Public API
 
@@ -1229,13 +1238,13 @@ When to release (agreed 2026-11-15), with no fixed schedule:
   vulnerability reporting as a draft advisory; fix it there or in its
   temporary private fork, release, and publish the advisory once npm has
   the version.
-- **Minor (1.x.0):** after a group of features lands, such as a finished
-  ROADMAP section. Any `Added`, `Deprecated` or `Schema` entry in
+- **Minor (1.x.0):** after a group of features lands, such as the finished
+  ROADMAP items of one area. Any `Added`, `Deprecated` or `Schema` entry in
   `[Unreleased]` makes the next version a minor, so a migration never
   ships in a patch.
 - **Major (2.0):** only for changes that break the documented API. The
   ROADMAP is a work queue; its items ship across 1.x minors, grouped by
-  a section's release plan where it has one ("Drivers, CLI and ORMs").
+  the release plan a section states where it has one.
 - A question about releasing is not a request for one. Open a release PR
   only when the maintainer asks for it.
 
@@ -1281,6 +1290,11 @@ When to release (agreed 2026-11-15), with no fixed schedule:
    check `npm view mnemocyte dist-tags`, remove a stale `next` with
    `npm dist-tag rm mnemocyte next` from your own npm login, and check
    that "Allow npm dist-tag" is on for the trusted publisher.
+5. In the first PR after the release, once its tag exists, move the
+   release's finished items out of `docs/ROADMAP.md` (AGENTS.md,
+   "Documentation"). The release PR cannot do it: the tag does not exist
+   until step 4. The same goes for an `@mnemocyte/mcp` release and its
+   `mcp-v…` tag.
 
 The release workflow has these jobs:
 
@@ -1482,9 +1496,11 @@ steps, for the record and for any new package:
    publish. Before it, the plan would find a version npm does not have,
    and the publish would fail without a trusted publisher. Until its
    next version, the plan warns on every run that the hand-published
-   one has no tag, and `release:check` fails on its npm link (see
-   ROADMAP.md, "Release automation"; to decide with the next new
-   package).
+   one has no tag, and `release:check` fails on its changelog link, since
+   it wants a GitHub link for the `package.json` version and a package
+   added at its hand-published first version links to npm, as
+   `@mnemocyte/mcp` 0.1.0 did. Decide how to handle that with the next
+   new package.
 
 From then on, the package publishes through `release.yml` with
 provenance. Its first such release is also the first run of that path,

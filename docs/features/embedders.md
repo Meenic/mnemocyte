@@ -272,9 +272,9 @@ provider. A model object's provider is `model.provider` up to the first dot
 gateway model (`provider` `gateway`), whose `modelId` is split like a
 string. An OpenRouter model (`provider` `openrouter`, from
 `@openrouter/ai-sdk-provider` 3.x, whose `modelId` keeps the vendor) keeps
-its full `modelId` as both the id and `openrouterId`: 1.4 reported it that
-way and Postgres installations recorded it, so dropping the vendor, as
-`openrouterEmbedder` does, waits for 2.0 (decision 102). `Embedder.model` is the id, so the gateway string, a direct model
+its full `modelId` as both the id and `openrouterId`, as installations
+have recorded it, so dropping the vendor, as `openrouterEmbedder` does,
+waits for 2.0 (decision 102). `Embedder.model` is the id, so the gateway string, a direct model
 object and `openaiEmbedder` report the same model and can share an
 installation. The string itself is passed to `embedMany` unresolved, so
 the AI SDK resolves it through `globalThis.AI_SDK_DEFAULT_PROVIDER` (the
@@ -316,7 +316,7 @@ nothing. An OpenRouter model gets `input_type` under `openrouter` (the key
 that provider reads and passes into the request body) for Perplexity v2,
 and nothing else. The `google/gemini-embedding-2` prefixes
 `openrouterEmbedder` sends are left out through 1.x, since they would
-change the vectors of an installation 1.4 embedded without them. `purposes` replaces the hints
+change the vectors of installations embedded without them (decision 102). `purposes` replaces the hints
 entirely, prefixes included.
 
 **Calls.** `embedMany` runs with `maxRetries: 0`, `maxParallelCalls: 1` and

@@ -75,12 +75,22 @@ after.
   from code comments in `packages/*/src` (17, two of them in
   `packages/release`), the tests (3) and the workflows (4), and AGENTS.md
   ("Documentation") now says comments cite no decision.
-- [ ] `docs/trim-features`: `docs/features/*.md` describe what the code
+- [x] `docs/trim-features`: `docs/features/*.md` describe what the code
   does now. Release-by-release history, such as which versions mapped
   which key index name, moves to the changelog or a decision, and a line
   links to it. One pass per large file, starting with `postgres.md`
   (12,000 words) and `cli.md` (6,500). Add the rule to AGENTS.md's
   "Documentation".
+  Decided: every features file in one PR; history goes to a dated note in
+  its decision, and released changelog entries are not edited. Landed:
+  `postgres.md` went from 12,000 words to 11,231, `cli.md` from 6,515 to
+  6,492, `maintenance.md` from 4,654 to 4,636 and `embedders.md` from
+  3,474 to 3,469; `scopes.md` had one sentence reworded (2,502 to 2,505)
+  and the other four had no history. Most of both
+  large files is current behavior, so the cut is small. What existed
+  nowhere else moved to decisions 23, 109 and 110; the migration tool
+  results now live in `guide/migration-tools.md` and decision 109, and
+  the version-to-migration list in `guide/postgres.md`.
 - [ ] `docs/trim-guides`: a pass over `docs/guide/` in the style
   AGENTS.md's "Documentation" asks for. For example, about 155 of
   `getting-started.md`'s 430 lines cover node-postgres, Drizzle, PGlite

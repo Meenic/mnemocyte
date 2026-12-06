@@ -123,7 +123,8 @@ RETURNING …
   `test/integration/scoped-api.test.ts` runs five at once. On a schema at
   `0005`, where `0003`'s index still exists next to `0005`'s, the race
   fails on the index `ON CONFLICT` does not name (`23505`, a `"DB"`
-  error), so run `migrate` before deploying 1.8, which no longer retries
+  error) and the client does not retry, so `migrate` must run before a
+  deploy
   ([postgres.md](./postgres.md#migrations)).
 - One statement may not update the same row twice (a cardinality violation),
   so `assertDistinctKeys` rejects a repeated key in one `addMany` with

@@ -136,7 +136,8 @@ through their own APIs; ours run against the app's database.
 
 ## Memory intelligence
 
-The target design for the work after the drivers queue (decision 90).
+The target design for the work after the drivers queue, which shipped in
+1.4.0 to 1.8.0 (decision 90).
 Mnemocyte stays a library in the app's own database. A step that needs a
 language model runs on the app's own model through `mnemocyte/ai-sdk`,
 only when the app calls it or turns it on, and no step needs a service
@@ -876,7 +877,8 @@ Dated 2026-10-26 unless noted.
       `MnemocyteOperation`, `MnemocyteBackend` and `AuditEventType` may
       gain members in a minor; the other unions only in a major.)
     The resulting items landed before 1.0.0 (see CHANGELOG.md). The
-    review's additive findings are items in ROADMAP.md.
+    review's additive findings became items in ROADMAP.md, which have
+    shipped since (see CHANGELOG.md).
 39. **What semver leaves out** (2026-11-14): the maintainer chose, with
     `docs/v1`:
     - The promise excludes the internal `MemoryStore` contract, anything
@@ -1294,7 +1296,11 @@ Dated 2026-10-26 unless noted.
     a future ruleset (a skipped workflow's checks stay Pending; a skipped
     job reports success). The cost is a bash step that must learn new
     top-level paths, and one short job (a runner and a two-commit
-    checkout) before the others start.
+    checkout) before the others start. Before it, every PR ran all nine
+    jobs (Node 22.18, 24 and 26, Package, Site, and Postgres 17 and 18
+    with postgres.js 3 and 4): about 13 runner-minutes and 2 to 3 minutes
+    of wall time, docs-only PRs included, and the push to `main` after the
+    squash merge ran them again.
 55. **All four Postgres jobs on pull requests** (2026-11-21, landed): the
     maintainer chose, with `chore/ci-matrix`, to keep Postgres 17 and 18
     with postgres.js 3 and 4 on every PR that changes their files, over
@@ -1486,7 +1492,7 @@ Dated 2026-10-26 unless noted.
     commit SHAs)
     through `test/integration/libsql-remote.test.ts`, which found that the
     server's own SQL parser rejects aggregate `ORDER BY`; the SQL avoids
-    it. A CI job is `chore/libsql-remote-ci` in ROADMAP.md.
+    it. The CI job is `chore/libsql-remote-ci`.
     (2026-11-21, revised) CI now runs the server suite on every PR that
     changes its files, in a job of its own (decision 71).
 69. **The CLI reaches libSQL through the memory file** (2026-11-21,
@@ -1889,8 +1895,7 @@ Dated 2026-10-26 unless noted.
     saved or found is measured with the eval harness first. Scores are
     published with the method to repeat them, not as a ranking: each
     vendor's numbers come from different models, judges and retrieval
-    budgets. The README keeps no comparison table (ROADMAP.md,
-    "Discoverability").
+    budgets. The README keeps no comparison table (decision 112).
 91. **Scripts are TypeScript that Node runs** (2026-11-23, landed with
     `chore/typescript-scripts`): the maintainer chose to turn the ten
     `.mjs` scripts (the root `scripts/check-links`, seven in
@@ -2610,6 +2615,11 @@ Dated 2026-10-26 unless noted.
     - **The same text in both packages,** with a test in each for the
       key phrases. Whether models now save less or split facts is not
       checked live.
+    - **Also seen in those runs, no change proposed:** gpt-4.1-nano got
+      `forgetMemory`'s "search first" message (decision 106) but answered
+      without searching or trying again in the same turn, in 4 of 5 runs
+      with the markdown context. The forget fix held otherwise: no false
+      "deleted", and Luna searched first in 13 of 13 runs.
 108. **A `### Schema` entry per migration** (2026-11-30, landed with
     `chore/release-schema-notes`): drizzle-kit installations upgrade with
     `mnemocyte generate --adapter drizzle`, then `drizzle-kit generate`
@@ -2802,3 +2812,30 @@ Dated 2026-10-26 unless noted.
       `src` has no change since `v1.6.0`. drizzle-kit's `generateMigration`
       from it to the current file is empty, so `0006`'s `### Schema` entry
       says `drizzle-kit generate` writes nothing.
+112. **Discoverability: no `llms.txt`, one security channel, shields.io
+    for the install size** (2026-11-17, landed with the `Discoverability`
+    items, which moved here from ROADMAP.md on 2026-12-06): the
+    maintainer chose, so people and coding agents find and use Mnemocyte
+    without a docs site:
+    - **No `llms.txt` while there is no docs site.** Agents read the
+      README and the JSDoc in the shipped `.d.mts` files, so the JSDoc
+      carries the examples (checked by `pnpm test:jsdoc`). Advice for
+      agents that write code with Mnemocyte is `guide/ai-tools.md`;
+      AGENTS.md stays the guide for agents working on this repository.
+    - **The README stays the front page** (AGENTS.md, "Documentation").
+      Recipes and a FAQ are `guide/` pages and the API reference stays in
+      `guide/api.md`. It has no "when to use it" section and no
+      comparison table (decision 90). The `package.json` keywords are
+      spent on what people search for that the description does not
+      already say.
+    - **The install size badge is shields.io's unpacked size,** which
+      equals the install size while there are no required dependencies.
+      packagephobia's own badge sits behind a bot check and does not
+      render on GitHub.
+    - **Security reports go through GitHub private vulnerability
+      reporting only, with no email address.** `SECURITY.md` is public,
+      and the form gives a private thread, a draft advisory and a private
+      fork. Someone who cannot use it opens an issue asking for a
+      contact, without details, as GitHub's docs suggest. The file names
+      the newest 1.x minor without a version number so it does not go
+      stale, and promises no reply time.

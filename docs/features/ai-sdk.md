@@ -263,6 +263,14 @@ passed: the response has finished by then. The store calls report to the
 client's `onEvent` as any call does; extraction adds no operation of its
 own.
 
+In Next.js, `waitUntil: (promise) => after(() => promise)` runs when the
+response may already be closed. Next.js's `after` page on its canary docs
+does not cover that case. Reading Next.js 16.4.6's `after-context.js`
+(source, not docs) shows it runs callbacks added after the request closed,
+and with `next start` the callback ran and saved the memory. The same
+source also accepts a promise, but the docs name only a callback, so the
+recipe keeps `() => promise`. Not tried on Vercel.
+
 `isExtractionCall(params.providerOptions)` makes `transformParams`,
 `wrapGenerate` and `wrapStream` pass an extraction call through untouched,
 so a model wrapped with `withMemory` (or any memory middleware) given as

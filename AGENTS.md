@@ -175,3 +175,9 @@ the folder the package's scripts run in.
 - Do not add audit, verification or summary reports to the repository. Put
   findings in the PR, or turn them into roadmap items.
 - Keep limitations concrete: what works, what fails and how, what is planned.
+- When a release ships, its finished items leave `docs/ROADMAP.md`. The
+  first PR after the release (its tag exists by then) removes them, adds
+  the release to the "Done" paragraph and links the roadmap at that tag.
+  Before removing a Landed note, check that its finding is in an
+  `ARCHITECTURE.md` decision or a `docs/features/` file, and move it there
+  if not; list what moved where in the PR.

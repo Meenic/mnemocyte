@@ -107,9 +107,8 @@ How the planner uses them:
   twice, once for dependents outside the selection and once for the delete
   (159 ms for 3,000 rows); the foreign-key checks still use the
   `superseded_by` index.
-- `content_tsv` as a stored column was most of the gain over 0.x, which ran
-  `to_tsvector` per row: 209 ms for the large entity's keyword search when
-  `0003` was measured.
+- Without the stored `content_tsv`, computing `to_tsvector` per row took
+  209 ms for the large entity's keyword search when `0003` was measured.
 
 No `(namespace, entity_id, kind)` index. With one, keyword search with a
 `kinds` filter takes 0.12 ms instead of 1.2 ms on a small entity and 1.9 ms
@@ -146,9 +145,8 @@ On `0005`'s index alone, 1.5's `IS NULL` and `=` filters do not match the
 `coalesce` expressions, so only `namespace`, `entity_id` and `key` bound
 the scan: Postgres 17 reads the entity's index entries in order until it
 reaches the row, and 18's skip scan jumps over most of them. The
-`coalesce` form `getMemoryByKey` sends now reads four buffers on both, so
-the lookup stays one index probe now that `0006` dropped the old index;
-the gap grows with the entity.
+`coalesce` form `getMemoryByKey` sends reads four buffers on both, one
+index probe; the gap grows with the entity.
 
 `kind` and `importance` are plain `text` with no `CHECK` constraint; the
 library validates them before writing.
@@ -184,8 +182,7 @@ through the predicates in `db/scope.ts` that the libSQL backend shares:
 rows), `selectorConditions` for `deleteScope`, `prune`, `stats` and audit
 listings (set fields match exactly, omitted ones match anything). The rules,
 the keyed `INSERT … ON CONFLICT`, `list` pagination and `update` are in
-[scopes.md](./scopes.md). Rows written before 0.6 are in namespace
-`"default"` with no agent or session.
+[scopes.md](./scopes.md).
 
 ## Migrations
 
@@ -236,7 +233,7 @@ order, with no gap from `0000`; there is no journal.
   at once with `42701` and, inside one transaction, changes nothing. The
   integration tests rely on this (`test/integration/schema-v2.ts`).
 
-`0004` in detail (the first migration after 1.0):
+`0004` in detail (decision 49):
 
 - One `ALTER TABLE … ADD COLUMN "memory_id" uuid GENERATED ALWAYS AS (…)
   STORED`, then `CREATE INDEX "mnemocyte_events_memory_idx"`. Adding a
@@ -249,13 +246,12 @@ order, with no gap from `0000`; there is no journal.
   [maintenance.md](./maintenance.md#one-memorys-history)), the rewrite took
   8.5 s and the index 1.1 s; the table grew to 166 MB and the index is
   56 MB.
-- The rewrite is also the backfill. The alternative, a plain column (no
-  rewrite) filled by one `UPDATE` and written by the client, takes row
-  locks instead, but writes a new version of every row, leaves the old ones
-  for `VACUUM` (the Postgres `UPDATE` docs recommend batches for large
-  updates) and breaks audited writes of a client that is upgraded before
-  `migrate` runs. On the same table the `UPDATE` took 19.6 s, the index
-  1.5 s, and the table held 316 MB until `VACUUM`.
+- The rewrite is also the backfill. A plain column filled by one `UPDATE`
+  and written by the client takes row locks instead, but writes a new
+  version of every row, leaves the old ones for `VACUUM` (the Postgres
+  `UPDATE` docs recommend batches for large updates) and breaks audited
+  writes of a client upgraded before `migrate` runs; decision 49 has its
+  numbers.
 - No `CREATE INDEX CONCURRENTLY`: it cannot run inside a transaction
   block, and the runner applies each migration in one transaction. It would
   gain nothing here anyway, because the rewrite in the same step already
@@ -277,38 +273,25 @@ order, with no gap from `0000`; there is no journal.
   keyed, the build took 1.54 s on Postgres 18 and 1.62 s on 17; the partial
   index holds keyed rows only, so a table with fewer keys builds faster. No
   `CONCURRENTLY`, as for `0004`.
-- `0003`'s `NULLS NOT DISTINCT` index stays, because a 1.5 client names its
-  columns in `ON CONFLICT`; `0006` (1.7) drops it. Until then every keyed
-  write maintains both, and a fresh install, a `migrate()` fresh install
-  and `generate --adapter drizzle` have only `0005`'s. A 1.5 client on such
-  a fresh install fails keyed and unkeyed `add`s with `42P10`.
+- `0003`'s `NULLS NOT DISTINCT` index stays until `0006` drops it, so in
+  between every keyed write maintains both. A fresh install, a `migrate()`
+  fresh install and `generate --adapter drizzle` have only `0005`'s.
 - While both exist, concurrent first writes of one key in one scope race:
   Postgres checks a unique index that `ON CONFLICT` does not name with an
   immediate check (`UNIQUE_CHECK_YES` in `ExecInsertIndexTuples`,
   `execIndexing.c`), which waits for the other transaction and then fails
   with `23505`, while the one it names takes the speculative insertion
-  that turns the conflict into an update. Five concurrent first adds of
-  one key, 500 rounds on Postgres 18 (2026-12-03): 488 rounds lost a write
-  without a retry; with 1.6's retry, 0 in 1,000; 1.5's own
-  insert, 365 (23505 on `0005`'s index, plus 21 deadlocks `40P01`); with
-  `0005`'s index alone, 0. So 1.6 and 1.7 ran a keyed insert that failed
-  with `23505` on `0003`'s index once more with the same target, which
-  updated the row the other insert committed. 1.5 clients have no retry,
-  and 1.8 removed it (decision 111), so on a schema at `0005` a racing
-  keyed `add` of either throws `"DB"`; the race ends when `0006` drops the
-  old index.
-- A 1.6 client on a schema before `0005` still writes (decision 110): an
-  insert without keys has no `ON CONFLICT`, and a keyed insert that fails
-  with `42P10` (no index matches its target) runs once more with `0003`'s
-  target. 1.7 removed that retry (decision 111), so a 1.7 client's keyed
-  `add`s fail on such a schema with `"MIGRATION"` (`SCHEMA_MISSING`, see
-  [errors](#errors)). When the store's client is itself an open
-  transaction of the app, the `42P10` (or the `23505` above) aborts it and
-  the retry fails too.
+  that turns the conflict into an update. The client does not retry, so
+  the losing `add` throws `"DB"`; the race ends when `0006` drops the old
+  index. Decision 110 has the measurements and the retry earlier releases
+  ran.
+- On a schema before `0005` an insert without keys has no `ON CONFLICT`
+  and still writes; a keyed one fails with `42P10` (no index matches its
+  target), which becomes `"MIGRATION"` (`SCHEMA_MISSING`, see
+  [errors](#errors)).
 - `update` reports a key collision on `0005`'s index as `"CONFLICT"`
-  (`KEY_IN_USE`). Postgres checks indexes in OID order and names the older
-  one while both exist; 1.6 and 1.7 mapped that name too, and 1.8 reports
-  it as `"DB"`.
+  (`KEY_IN_USE`). Postgres checks indexes in OID order, so while `0003`'s
+  older index exists it names that one, which becomes `"DB"`.
 - A second run fails at once with `42P07` (the index exists) and changes
   nothing.
 - Tests: `test/integration/scoped-api.test.ts` runs five concurrent first
@@ -321,10 +304,9 @@ order, with no gap from `0000`; there is no journal.
   the name resolves to and drops `mnemocyte_memories_scope_key_idx` there
   when it exists. A bare `DROP INDEX IF EXISTS` would look the name up
   along the whole `search_path`: with a [schema name](#schema-name) the
-  runner keeps the connection's path after that schema, so on a fresh 1.6
+  runner keeps the connection's path after that schema, so on a fresh
   install (which never had the index) it would drop the index of another
-  installation in `public`, and that installation's 1.5 clients would fail
-  every `add` with `42P10`. Checking with `to_regclass` first also avoids
+  installation in `public`. Checking with `to_regclass` first also avoids
   the notice `IF EXISTS` sends, which postgres.js logs by default.
 - A plain `DROP INDEX` takes an `ACCESS EXCLUSIVE` lock on
   `mnemocyte_memories`, the only lock that blocks a plain `SELECT`. The drop
@@ -332,25 +314,19 @@ order, with no gap from `0000`; there is no journal.
   and every read and write that arrives meanwhile waits behind it. No
   `CONCURRENTLY`: it cannot run in a transaction block, as for `0004`. The
   file sets no `lock_timeout` (decision 111).
-- After it, 1.5's insert fails with `42P10` on every `add`, since it names
-  `0003`'s columns in `ON CONFLICT` with or without a key. Every process
-  must run 1.6 or later first.
-- A 1.7 client keeps the `23505` retry and the old name in
-  `isScopeKeyViolation`, so it keeps writing and reports key collisions as
-  `"CONFLICT"` on a schema at `0005`, before `migrate` runs (decision 111).
-  Both do nothing once `0006` ran, and 1.8 removed them: on a schema at
-  `0005`, a 1.8 client's racing first `add` of a key and its `update` key
-  collisions throw `"DB"`.
+- Which clients work before and after it is in decision 111 and the
+  changelog's [1.7.0](../../CHANGELOG.md#170---2026-12-04) and
+  [1.8.0](../../CHANGELOG.md#180---2026-12-04) entries.
 - `installedVersion` reads level 6 from `0005`'s index without `0003`'s,
-  so a schema installed untracked from 1.6's `fresh-install.sql` or
-  `mnemocyte sql` adopts `0006` too, which changes nothing there.
+  so a schema installed untracked from a `fresh-install.sql` or
+  `mnemocyte sql` that never had the old index adopts `0006` too, which
+  changes nothing there.
 - drizzle-kit never declared `0003`'s index (a custom migration created
-  it), so `generate --adapter drizzle` writes the same file as 1.6 and
-  `drizzle-kit generate` has nothing to write. Installations set up with
-  drizzle-kit before 1.6 drop it with a custom migration of their own,
-  which the changelog's `### Schema` entry gives. Until they do, `check`
-  reads them as level 5 and reports `0006` pending, as it reported `0005`
-  before `drizzle-kit generate` added its index.
+  it), so `0006` changes nothing in the file `generate --adapter drizzle`
+  writes. An installation whose custom migration created the old index
+  drops it with one of its own, which the changelog's 1.7.0 `### Schema`
+  entry gives; until then `check` reads it as level 5 and reports `0006`
+  pending.
 - A second run finds nothing to drop and succeeds.
 - Tests: `test/contract/scope-key-index.test.ts` (PGlite) writes on a 1.6
   schema, migrates, checks 1.5's insert fails with `42P10`, drops only the
@@ -374,12 +350,9 @@ Install paths:
 - New database, other dimensions: render the template (`mnemocyte sql
   --dimensions N`) and apply the result.
   It already contains the effects of `0001`→`0006`.
-- Existing 0.1.x database: apply `0001` to `0006` in order.
-- Existing 0.2.x or 0.3.x database: apply `0002` to `0006` in order.
-- Existing 0.4.x or 0.5.x database: apply `0003` to `0006` in order.
-- Existing 0.6.x to 1.0.x database: apply `0004`, `0005`, then `0006`.
-- Existing 1.1.x to 1.5.x database: apply `0005`, then `0006`.
-- Existing 1.6.x database: apply `0006`.
+- Existing database by hand: the missing numbered migrations in order;
+  [guide/postgres.md](../guide/postgres.md#upgrade-an-existing-installation)
+  lists them per installed version.
 
 `fresh-install.sql` is generated from the template; a unit test fails if the
 two drift, and an integration test compares its resulting catalog (columns
@@ -398,9 +371,9 @@ change `renderDrizzleSchema` in `src/cli/drizzle.ts` the same way:
 drizzle-kit and fails until its catalog matches a fresh install, and the
 changelog's `### Schema` entry tells drizzle-kit users what their next
 `drizzle-kit generate` writes (see [cli.md](./cli.md#generate) and
-[DEVELOPMENT.md](../DEVELOPMENT.md#schema-entries)). The table
-definitions in `src/db/schema.ts` were removed with `0003`; their inferred types blocked
-`isolatedDeclarations`, so the Drizzle schema is generated text instead.
+[DEVELOPMENT.md](../DEVELOPMENT.md#schema-entries)). The package has no
+drizzle-orm table definitions, whose inferred types would block
+`isolatedDeclarations`, so the Drizzle schema is generated text.
 
 ### Adding a migration
 
@@ -422,8 +395,8 @@ package before running `mnemocyte migrate`: a break in a minor.
 - An index that `ON CONFLICT` names is part of the client's statements too:
   Postgres rejects a target no index matches with `42P10`, for every row of
   the insert. Replacing one takes a release that keeps both indexes, and a
-  client that falls back to the old target on `42P10`, as `0005` does
-  (decision 110).
+  client that falls back to the old target on `42P10`, as 1.6 did for
+  `0005` (decision 110).
 
 Each new migration touches:
 
@@ -573,43 +546,10 @@ loaded backend of `store: client`.
   fresh install, a schema name, untracked and tracked databases and
   compares the catalog with `migrate()`'s, and checks the guard; the
   integration test applies it on Postgres.
-- **Other tools run the printed SQL** (2026-12-04, `docs/migration-tools`;
-  guide: [migration-tools.md](../guide/migration-tools.md)). Each tool
-  applied the files printed for an empty database, a schema name and an
-  upgrade from 1.5, then `check` said 6 of 6, on `pgvector/pgvector:0.8.7-pg18`
-  with a superuser. Whether a tool wraps a file in a transaction came from a
-  file with `CREATE TABLE` then `SELECT 1/0` and a look at what stayed:
-  Flyway 13.13.0, dbmate 2.38.2, Knex 3.3.0, node-pg-migrate 9.0.1 (CLI) and
-  the Supabase CLI 3.5.0 (`db push` to a database URL) roll back whole;
-  Prisma 7.10.1 does not. Prisma's docs and Supabase's are silent; the
-  other four say so.
-  - **Prisma** splits a script into statements and runs each one on its own,
-    unless the script has a `DO $$` block, which goes as one query (a log of
-    the server's statements showed both). So the printed file, which
-    relies on a transaction, needs `BEGIN;` and `COMMIT;` written around it;
-    with them a failed file rolled back in both cases. The alternative,
-    `--transaction` on `migrate --dry-run --sql`, is in the roadmap's
-    "Later".
-  - **Prisma plans to drop the tables** it does not know: `migrate diff`
-    printed four `DROP TABLE`s and `migrate dev` warned about two. External
-    tables (`experimental.externalTables`, `tables.external`; Preview, no
-    version given in its docs) made the diff empty, and `migrate dev
-    --create-only` then writes an empty migration to paste into. A first
-    migration with the file replays in the shadow database.
-  - **dbmate** writes its version row in the file's transaction, with its
-    own table qualified by `current_schema()`. After the file's
-    transaction-local `search_path`, that is `memory.schema_migrations`,
-    which does not exist, so the file rolled back. `search_path=memory` in
-    the URL creates dbmate's table there and the file applied.
-  - **Flyway** and **Prisma** refuse a database that has tables but no
-    history of theirs (`Found non-empty schema(s)`, P3005); the upgrade runs
-    baselined first. Knex, node-pg-migrate and the Supabase CLI had no such
-    check.
-  - **Not run:** Supabase's local stack (`migration up`, `db reset`),
-    Prisma with a schema name, `dbmate`'s `schema.sql` dump (`--no-dump-schema`
-    was set), a tracked 1.5 database (the upgrade runs started untracked and
-    so printed the adoption too), and Atlas (named in the 1.6 text, not in
-    this item; its claim left the guide).
+- **Other tools.** Flyway, dbmate, Knex, node-pg-migrate, the Supabase
+  CLI and Prisma Migrate applied the printed files; what each needs is in
+  [guide/migration-tools.md](../guide/migration-tools.md), and decision
+  109 has what the guide leaves out.
 - **Inspection without changes.** `inspectPostgresInstallation`
   (`src/db/migrations/inspect.ts`), behind `MemoryStore.inspectInstallation`
   and the CLI's `check`, reads the same catalog facts with the runner's
@@ -666,8 +606,8 @@ default (decision 20): pgvector's control file is not marked
   unquoted in `psql`; the quoting would accept more, so this can widen
   later without a break.
 - **Names.** `postgresTables(schema)` gives the four table names:
-  `mnemocyte_memories` without a schema, which is the exact text 1.1 sent,
-  or `"memory".mnemocyte_memories` with one (the schema always quoted, so
+  `mnemocyte_memories` without a schema, or
+  `"memory".mnemocyte_memories` with one (the schema always quoted, so
   a keyword such as `user` works). Every query in `src/db/queries/` takes
   them as its second parameter and uses them for `FROM`, `JOIN`, `INTO`,
   `UPDATE` and `DELETE FROM`. Column references such as
@@ -712,20 +652,18 @@ default (decision 20): pgvector's control file is not marked
   schema (`schemaName: "public"`) is no fresh install and passes. A second
   installation next to one on `search_path` is installed from
   `mnemocyte sql --schema` and then adopted.
-- **The lock.** One advisory key for every schema, as before. Migrations
-  of two schemas take turns, which costs little since they are rare; a key
-  per schema would let a 1.1 client and a newer one migrate the same
-  default installation at once, unless the newer one took both keys.
+- **The lock.** One advisory key for every schema. Migrations of two
+  schemas take turns, which costs little since they are rare; decision 51
+  says why a key per schema was not taken.
 - **Moving.** Not done by `migrate`. The guide's recipe takes the advisory
   lock and runs `ALTER TABLE … SET SCHEMA` on the four tables in one
   transaction; indexes and constraints move with their tables, and the
   self foreign key references the table by OID, so it follows. Tested on
   PGlite and on Postgres 17 and 18.
-- **Without `schemaName`** nothing changed: queries, catalog reads and the
-  tracking table use the bare names and `search_path`, and a 1.1 client
-  and this one work on the same installation in either deploy order. An
-  installation in a named schema is visible to an older client only when
-  its role's `search_path` includes the schema.
+- **Without `schemaName`** queries, catalog reads and the tracking table
+  use the bare names and `search_path`, so such a client sees an
+  installation in a named schema only when its role's `search_path`
+  includes the schema.
 - **`createMemory({ store: sql })`** has no schema option: the shortcut
   stays the default, and `postgresStore` is where store options go.
 - **Tests.** `test/db/tables.test.ts` (names, validation, rendering),
@@ -1025,7 +963,7 @@ interface SqlExecutor {
   `neon()` against a stubbed `neonConfig.fetchFunction` to check the
   requests it builds.
 - The postgres.js adapter (`postgresJs` in `src/sql/postgres-js.ts`,
-  internal since 1.0) wraps a postgres.js 3.4.9+ or 4.x client in an
+  not public API) wraps a postgres.js 3.4.9+ or 4.x client in an
   executor with both optional methods.
   `query` is `sql.unsafe(text, params)` with `$1…` placeholders (`unsafe`
   defaults to `prepare: false` on both majors); `transaction` is
@@ -1059,9 +997,7 @@ interface SqlExecutor {
 - A Drizzle instance goes in as `store: db` or `postgresStore({ client: db })`.
   `DrizzleClient` requires `$client`, which drizzle-orm's
   `PostgresJsDatabase` type does not declare; an instance annotated with it
-  passes `db.$client` or lets `drizzle()` infer its type. `drizzleStore(db)`
-  and `mnemocyte/stores/drizzle`, which accepted that annotation, were
-  removed for 1.0 (decision 38).
+  passes `db.$client` or lets `drizzle()` infer its type (decision 38).
 - TLS, pool size, timeouts and `prepare` are whatever the caller configured.
   `unsafe` does not create named prepared statements, so transaction-mode
   poolers work as they are.
@@ -1167,7 +1103,6 @@ Rolldown (2026-11-13):
 
 | Build | Loaded at startup | Loaded on first Postgres call |
 |---|---|---|
-| 0.6 (no client support) | 45.2 KB, 13.4 KB gzip | none |
 | Lazy (this design) | 48.8 KB, 15.0 KB gzip | 47.0 KB, 12.5 KB gzip |
 | Static import | 95.3 KB, 26.1 KB gzip | none |
 
@@ -1225,7 +1160,8 @@ statement.
 - A memory row binds 23 parameters. Postgres allows 65,535 per statement
   (the Bind message counts them in an Int16), and postgres.js (3.4 and 4.x) rejects
   65,534 or more (`MAX_PARAMETERS_EXCEEDED`), so one statement could hold
-  2,849 rows; before chunking, larger `addMany` calls failed with `"DB"`.
+  2,849 rows, and a larger `addMany` in one statement would fail with
+  `"DB"`.
 - 250 rows keep one statement near 4 MB at 1,536 dimensions. A `batch` over
   HTTP sends every statement in one request (64 MB on Neon), and `addMany`
   takes at most 1,000 memories, so a full call stays near 20 MB of vectors.
@@ -1274,7 +1210,7 @@ ids) use the same trick.
   `cause`. The message names no SQL files and does not mention
   `createExtension`: when pgvector is also missing, `migrate` itself fails
   before changing anything and names it. `MIGRATE_COMMAND` holds the fix:
-  the CLI command since `feat/cli`, without a runner prefix, because the
+  the CLI command, without a runner prefix, because the
   store does not know the project's package manager and `npx` fails in a
   pnpm project (`EBADDEVENGINES`); `mnemocyte init` names the runner; the linked guide section also covers `migrate()` from code,
   which PGlite users need. The guide URL points at `main`, like the

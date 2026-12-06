@@ -160,8 +160,12 @@ the folder the package's scripts run in.
   pack` copies it into `packages/mnemocyte/` with those links turned into
   GitHub URLs (decision 74), so `docs/` does not need to ship.
   `docs/DEVELOPMENT.md` and `docs/features/*.md` describe what is built, for
-  contributors. `docs/ARCHITECTURE.md` holds the target design and must
-  never describe behavior the code does differently. `docs/DECISIONS.md`
+  contributors, as the code works now. Release history (which version
+  changed what, what an older client does, what was removed) goes to a
+  dated note in the decision behind it, or stays in `CHANGELOG.md`, and
+  the features doc links it. Released changelog entries are not edited.
+  `docs/ARCHITECTURE.md` holds the target design and must never describe
+  behavior the code does differently. `docs/DECISIONS.md`
   holds the numbered, dated decisions. A new one goes at the end; a later
   change is a dated note in its decision, or a new decision that says which
   one it supersedes, so "decision N" never changes meaning. Code comments

@@ -24,7 +24,7 @@ The user reference is
   the version from `../package.json`, which is the package root from both
   `src/cli.ts` and `dist/cli.mjs`.
 - The bin shares chunks with the root entry. `renderInitialSchema` and the
-  bundled SQL moved into a chunk of their own that the bin imports
+  bundled SQL sit in a chunk of their own that the bin imports
   statically; the root entry still reaches them only through the dynamic
   `import()` of the Postgres backend, which a package test checks.
 
@@ -457,8 +457,8 @@ of the `pgvector` line, and `check --json` adds
 `installation.sqliteVersion`.
 
 The report carries the store's `schema` (null without one).
-`describeInstallation` prints a `schema` line only when it is set, so the
-default output did not change, and `check --json` always has
+`describeInstallation` prints a `schema` line only when it is set, and
+`check --json` always has
 `installation.schema`.
 
 `evaluateInstallation` (pure, unit-tested) turns the report into problems
@@ -472,7 +472,7 @@ differs, a text search configuration that differs from
 follows the client: one stored model is what the client would record and
 then compare; several are a problem. Notes pass: an untracked but current
 schema, a missing row over a sized column (`INSTALLATION_ROW_MISSING`,
-which the client writes on its first add or search; a problem before 1.6),
+which the client writes on its first add or search),
 and an empty installation without a model. A column without a size has no
 dimensions to compare, so it gets no `DIMENSIONS_MISMATCH`.
 
@@ -558,13 +558,13 @@ without changing what the bare command means.
   comes out as written.
 - **What drizzle-kit cannot write.** `DRIZZLE_PGVECTOR_SQL` is the custom
   migration before the tables: `CREATE EXTENSION IF NOT EXISTS vector`.
-  The key index is in the schema file since 1.6 (decision 110): a
+  Everything else is in the schema file: the key index is a
   ``uniqueIndex(…).using("btree", …, sql`coalesce(…)`, …).where(…)``
-  that drizzle-kit writes as `0005`'s statement. Until 1.5 a second custom
-  migration created `mnemocyte_memories_scope_key_idx` (`NULLS NOT
-  DISTINCT`, which drizzle-orm has only on unique constraints) and inserted
-  the `installation` row, which the client now writes from the embedding
-  column on its first add or search (decision 79).
+  that drizzle-kit writes as `0005`'s statement (decision 110), and the
+  client writes the `installation` row from the embedding column on its
+  first add or search (decision 79). Releases up to 1.5 needed a second
+  custom migration for both; see the changelog's
+  [1.6.0](../../CHANGELOG.md#160---2026-12-03) entry.
 - **Overwrite.** A file that starts with `DRIZZLE_SCHEMA_HEADER` is the
   command's own and may be replaced; any other file is kept (exit 2). An
   identical file prints "is up to date". `readDrizzleSchemaShape` reads
@@ -625,8 +625,7 @@ runner applies on a fresh install and that `fresh-install.sql` holds at
 because the template's other names are bare; the comment above them says
 to keep pgvector's schema on the path. `--dimensions` alone
 imports nothing else; without it the memory file is loaded for
-`embedder.dimensions`. It replaced `migrations/render-initial.mjs`, which
-was removed for 1.0.
+`embedder.dimensions`.
 
 ## Exit
 

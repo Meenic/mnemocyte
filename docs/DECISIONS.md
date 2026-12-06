@@ -177,6 +177,9 @@ Dated 2026-10-26 unless noted.
     too; `MemoryConfig.store` is widened to
     `MnemocyteStoreConfig | PostgresClient` instead of new overloads. A
     failed import is not cached.
+    (2026-12-06, moved from features/postgres.md) The 0.6 build before
+    it, without client support, loaded 45.2 KB (13.4 KB gzipped) at
+    startup, against 48.8 KB for the lazy load.
 24. **Extraction in 1.0** (2026-11-13): supersedes 11. mem0, Mastra and
     Supermemory all save from the conversation without app code; with only
     a bare hook, every Mnemocyte app would write its own extraction. The AI
@@ -2393,6 +2396,18 @@ Dated 2026-10-26 unless noted.
       so the printed SQL cannot drift from what `migrate` runs. `--out`
       writes the file, since Windows PowerShell 5.1's `>` writes UTF-16
       and a memory file's `console.log` would land in standard output.
+    (2026-12-04, `docs/migration-tools`) Flyway, dbmate, Knex,
+    node-pg-migrate, the Supabase CLI and Prisma Migrate applied the
+    printed files; the versions and results are in
+    [guide/migration-tools.md](./guide/migration-tools.md). Not in the
+    guide: Knex, node-pg-migrate and the Supabase CLI applied the upgrade
+    to a database with tables and no history of theirs, where Flyway
+    (`Found non-empty schema(s)`) and Prisma (P3005) needed a baseline;
+    Prisma's `migrate diff` printed four `DROP TABLE`s and `migrate dev`
+    warned about two; no run started from a tracked 1.5 database (the upgrades
+    started untracked, so they printed the adoption too); and Atlas, named
+    in the 1.6 release text, was not run, so its claim left the guide. A
+    `--transaction` flag for Prisma is in the roadmap's "Later".
 110. **Migration 0005 adds the expression key index** (2026-12-03, landed
     with `feat/scope-key-expression-index`, as decision 80 planned): nobody
     uses Mnemocyte yet, so these choices keep the 1.x promise of either
@@ -2457,6 +2472,10 @@ Dated 2026-10-26 unless noted.
       `0004`: 1.54 s (Postgres 18) and 1.62 s (17) for 1,000,000 memories,
       all keyed. No `CONCURRENTLY`: the runner applies each step in one
       transaction.
+    (2026-12-06, moved from features/postgres.md) The race runs had five
+    concurrent first adds of one key, 500 rounds on Postgres 18: 1.5's own
+    insert lost a write in 365 rounds through `23505` on `0005`'s index,
+    plus 21 deadlocks (`40P01`); with `0005`'s index alone, none did.
 111. **Migration 0006 drops the old key index** (2026-12-04, landed with
     `feat/drop-old-key-index`, as decisions 80 and 110 planned): 1.6.0
     shipped `0005` on 2026-12-03 and nobody uses Mnemocyte yet. The

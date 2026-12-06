@@ -251,7 +251,7 @@ The flow is three steps: install, export `memory` from a `memory.ts`, run
   guide, as described in [features/postgres.md](./features/postgres.md#errors).
 - **Getting started.** Landed as
   [guide/getting-started.md](./guide/getting-started.md), which creates the
-  schema with `npx mnemocyte migrate`.
+  schema with `mnemocyte migrate`.
 - **`schemaName`.** Landed (decision 51):
   `postgresStore({ client, schemaName })` keeps the tables, the tracking
   table included, in one schema; see

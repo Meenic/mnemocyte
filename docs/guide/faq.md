@@ -7,10 +7,10 @@ Short answers, with a link to the guide that has the details.
 No. Leave out `store` and memories live in process memory until the process
 exits, which is enough for a prototype or a test. For memories that last,
 use Postgres with pgvector 0.8.0 or later, or a libSQL database: a local
-file or Turso ([libsql.md](./libsql.md)). PGlite runs it inside your
-process, so a local setup needs no Docker. See
-[prototype without a database](./getting-started.md#prototype-without-a-database)
-and [PGlite](./getting-started.md#pglite).
+file or Turso ([libsql.md](./libsql.md)). PGlite runs Postgres inside
+your process, so a local setup needs no Docker
+([PGlite](./postgres.md#pglite)). See
+[other setups](./getting-started.md#other-setups).
 
 Search differs a little between the two: Postgres matches keywords with
 full-text search and the in-memory store with substrings

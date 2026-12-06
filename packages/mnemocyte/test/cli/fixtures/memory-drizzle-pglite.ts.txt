@@ -1,0 +1,17 @@
+import { PGlite } from "@electric-sql/pglite";
+import { vector } from "@electric-sql/pglite-pgvector";
+import { drizzle } from "drizzle-orm/pglite";
+import { createMemory } from "mnemocyte";
+import { openaiEmbedder } from "mnemocyte/embedders";
+
+export const client = await PGlite.create({
+  dataDir: "./memory-data",
+  extensions: { vector },
+});
+export const db = drizzle({ client });
+
+export const memory = createMemory({
+  namespace: "my-agent",
+  store: db,
+  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
+});

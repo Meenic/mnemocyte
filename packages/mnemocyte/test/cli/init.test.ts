@@ -68,7 +68,7 @@ describe("chooseDriver", () => {
 });
 
 describe("renderMemoryFile", () => {
-	test("each template is a memory.ts from the getting-started guide, and each of those is a template", async () => {
+	test("the postgres.js template is the getting-started guide's memory.ts", async () => {
 		const guide = (
 			await readFile(resolve("../../docs/guide/getting-started.md"), "utf8")
 		).replaceAll("\r\n", "\n");
@@ -78,11 +78,29 @@ describe("renderMemoryFile", () => {
 				(block) =>
 					block.startsWith("import ") && block.includes("export const memory"),
 			);
+		expect(blocks).toEqual([
+			renderMemoryFile({ driver: "postgres", namespace: "my-agent" }),
+		]);
+	});
+
+	test.each(DRIVERS.filter((driver) => driver !== "postgres"))(
+		"the %s template matches its fixture",
+		async (driver) => {
+			const fixture = await readFile(
+				new URL(`fixtures/memory-${driver}.ts.txt`, import.meta.url),
+				"utf8",
+			);
+			expect(renderMemoryFile({ driver, namespace: "my-agent" })).toBe(
+				fixture.replaceAll("\r\n", "\n"),
+			);
+		},
+	);
+
+	test("each driver has its own template", () => {
 		const templates = DRIVERS.map((driver) =>
 			renderMemoryFile({ driver, namespace: "my-agent" }),
 		);
 		expect(new Set(templates).size).toBe(DRIVERS.length);
-		expect([...blocks].sort()).toEqual([...templates].sort());
 	});
 
 	test("each openai-compatible template is the OpenAI one with the guide's Ollama embedder", async () => {

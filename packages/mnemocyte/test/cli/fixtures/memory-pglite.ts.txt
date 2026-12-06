@@ -1,0 +1,15 @@
+import { PGlite } from "@electric-sql/pglite";
+import { vector } from "@electric-sql/pglite-pgvector";
+import { createMemory } from "mnemocyte";
+import { openaiEmbedder } from "mnemocyte/embedders";
+
+export const db = await PGlite.create({
+  dataDir: "./memory-data",
+  extensions: { vector },
+});
+
+export const memory = createMemory({
+  namespace: "my-agent",
+  store: db,
+  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
+});

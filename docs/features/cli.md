@@ -318,11 +318,12 @@ nothing, so it takes only `--dry-run`, `--embedder` and `--db`
 - **Templates.** `renderMemoryFile` builds each file from its imports,
   client setup (exported, so a script can end the client) and `store`
   expression, or, given a `ClientImport`, from the import alone.
-  `test/cli/init.test.ts` takes every `memory.ts` block from
-  `docs/guide/getting-started.md` and checks that the seven templates,
-  with namespace `"my-agent"`, are exactly those blocks, so the guide and
-  `init` cannot drift; it also holds the output and file in the CLI
-  guide's "Your Drizzle client" to a run. The namespace is
+  `test/cli/init.test.ts` checks, with namespace `"my-agent"`, that the
+  postgres.js template is the one `memory.ts` block of
+  `docs/guide/getting-started.md`, so the guide and `init` cannot drift,
+  and that the other six equal `test/cli/fixtures/memory-<driver>.ts.txt`
+  (decision 113); it also holds the output and file in the CLI guide's
+  "Your Drizzle client" to a run. The namespace is
   `package.json` `name` through `JSON.stringify`.
 - **Embedder.** `--embedder` takes `openai` (the default),
   `openai-compatible` or `openrouter` (`INIT_EMBEDDERS`; anything else

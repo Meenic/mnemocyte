@@ -1,16 +1,12 @@
 # Getting started
 
-This guide goes from an empty folder to memories in a prompt. You install
-Mnemocyte, start Postgres, write a `memory.ts`, create the schema, then
-store memories for a user and render them with `context()`.
+This guide goes from an empty folder to memories in a prompt, on Postgres.
+You need Node.js 22.18 or newer, pnpm, Docker and an OpenAI API key.
 
-You need Node.js 22.18 or newer, pnpm, Docker and an OpenAI API key. With
-npm, install with `npm install` and run the `mnemocyte` command with
-`npx mnemocyte`. To use a local model, see
-[Use Ollama instead of OpenAI](#use-ollama-instead-of-openai). To try
-Mnemocyte without a database, see
-[Prototype without a database](#prototype-without-a-database). To run
-finished scripts first, see the [examples](../../examples/README.md).
+With npm, install with `npm install` and run the command with
+`npx mnemocyte`. To run finished scripts first, see the
+[examples](../../examples/README.md). For another database, see
+[other setups](#other-setups).
 
 ## 1. Create the project
 
@@ -21,6 +17,8 @@ pnpm init
 pnpm pkg set type=module
 pnpm add mnemocyte postgres
 pnpm add -D typescript @types/node
+echo ".env" >> .gitignore
+echo "node_modules" >> .gitignore
 ```
 
 Node 22.18 and later run `.ts` files directly by stripping the types, so
@@ -60,27 +58,27 @@ If port 5432 is taken, map another one (`-p 5433:5432`) and use it in
 Neon, Supabase and RDS; see the
 [requirements](./postgres.md#requirements).
 
-## 3. Add `.env`
+## 3. Write `memory.ts`
 
-```txt
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres
-OPENAI_API_KEY=sk-...
-```
-
-Keep it out of git:
+Let `init` write it:
 
 ```bash
-echo ".env" >> .gitignore
-echo "node_modules" >> .gitignore
+pnpm exec mnemocyte init
 ```
 
-The app script loads `.env` with Node's `--env-file` flag, and the
-`mnemocyte` command reads it from the current folder.
+```txt
+Found postgres in package.json: using postgres.js.
+Wrote memory.ts
+Created .env with OPENAI_API_KEY=
 
-## 4. Write `memory.ts`
+Next:
+  Put your OpenAI API key after OPENAI_API_KEY= in .env
+  Add DATABASE_URL=postgres://… to .env
+  Create the schema: pnpm exec mnemocyte migrate
+```
 
-`memory.ts` creates the memory client once and exports it, for your app
-and your scripts to share:
+`memory.ts` creates the memory client once, for your app and your scripts
+to share:
 
 ```ts
 import { createMemory } from "mnemocyte";
@@ -97,24 +95,38 @@ export const memory = createMemory({
 ```
 
 - `namespace` is the default for every call: your app, or a tenant in a
-  multi-tenant app.
+  multi-tenant app. `init` takes it from `name` in `package.json`.
 - `store` is your own database client, here a
-  [postgres.js](https://github.com/porsager/postgres) `sql`. For `pg`,
-  Drizzle or PGlite, see [Other drivers](#other-drivers).
+  [postgres.js](https://github.com/porsager/postgres) `sql`.
 - `openaiEmbedder` reads `OPENAI_API_KEY`. `text-embedding-3-small`
   returns 1536-dimension vectors.
 - The database client stays yours. A script ends it when it is done, and a
   server keeps it open. The memory client has no `close()`.
 
-`pnpm exec mnemocyte init` can write this file for you. It imports your
-app's Drizzle client when it finds one, otherwise it picks the version for
-the driver in your `package.json`, and it never overwrites a file; see
-[`init`](./cli.md#init).
+Then fill in `.env`:
+
+```txt
+OPENAI_API_KEY=sk-...
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres
+```
+
+The app script loads `.env` with Node's `--env-file` flag, and the
+`mnemocyte` command reads it from the current folder. `init` never
+overwrites a file; what else it does is in [`init`](./cli.md#init).
 
 ### Use Ollama instead of OpenAI
 
-`openaiCompatibleEmbedder` calls any OpenAI-compatible server. For a local
-[Ollama](https://ollama.com) with `ollama pull nomic-embed-text`:
+For a local [Ollama](https://ollama.com), pull an embedding model and run
+`init` with `--embedder openai-compatible` (delete `memory.ts` first if
+you already ran `init`):
+
+```bash
+ollama pull nomic-embed-text
+pnpm exec mnemocyte init --embedder openai-compatible
+```
+
+The file then uses `openaiCompatibleEmbedder`, which calls any
+OpenAI-compatible server:
 
 ```ts
 import { openaiCompatibleEmbedder } from "mnemocyte/embedders";
@@ -131,13 +143,13 @@ embedder: openaiCompatibleEmbedder({
 }),
 ```
 
-`pnpm exec mnemocyte init --embedder openai-compatible` writes
-`memory.ts` with this embedder. Choose the embedder before step 5, because
-the schema is created for its dimensions. For an Ollama chat or extraction model, see
-[local models](./ai-sdk.md#local-models). Other providers are in the
-[embedders guide](./embedders.md).
+A local server needs no key, so `.env` only needs `DATABASE_URL`. Choose
+the embedder before step 4, because the schema is created for its
+dimensions. Other providers are in the [embedders guide](./embedders.md),
+and an Ollama chat or extraction model in
+[local models](./ai-sdk.md#local-models).
 
-## 5. Create the schema
+## 4. Create the schema
 
 Mnemocyte never creates tables on its own. Create them with the
 `mnemocyte` command that comes with the package:
@@ -156,16 +168,15 @@ Enabled pgvector.
 Applied: 0000_initial, 0001_add_mnemocyte_meta, 0002_add_embedding_model, 0003_schema_v2, 0004_audit_memory_id, 0005_scope_key_expression_index, 0006_drop_old_scope_key_index
 ```
 
-`migrate` applies only what is missing, so run it on every deploy. With
-Neon's `neon()` as the store, it connects through `DATABASE_URL_UNPOOLED`,
-or `DATABASE_URL`, since HTTP cannot run migrations
-([Neon](./postgres.md#neon)). Enabling
-pgvector needs a superuser, which the Docker image's `postgres` user is; on
-a managed database, see [enabling pgvector](./postgres.md#enabling-pgvector).
-The [Postgres guide](./postgres.md#install-the-schema) covers upgrades and
-`migrate()` from code, and the [CLI guide](./cli.md) every flag.
+`migrate` applies only what is missing, so run it on every deploy.
+Enabling pgvector needs a superuser, which the Docker image's `postgres`
+user is; on a managed database, see
+[enabling pgvector](./postgres.md#enabling-pgvector). Upgrades and
+`migrate()` from code are in the
+[Postgres guide](./postgres.md#install-the-schema), and every flag in the
+[CLI guide](./cli.md).
 
-## 6. Store memories and build context
+## 5. Save memories and build context
 
 Add a start script to `package.json`:
 
@@ -244,9 +255,8 @@ The order and scores depend on your embedder. Each `add` has a `key`, so a
 second run updates the three memories in place. An `add` without a key
 always inserts a new memory.
 
-The `finally` block ends the database client because its open connections
-keep Node running: without `sql.end()`, the script prints the context and
-then never exits. A server does not end the client; it uses it until the
+Without `sql.end()` the open connections keep Node running, and the script
+never exits. A server does not end the client; it uses it until the
 process stops.
 
 In an app, bind a client per request from the signed-in user:
@@ -259,161 +269,22 @@ const context = await user.context({ query: message, maxTokens: 800 });
 Add `agentId` or `sessionId` to narrow the scope; see
 [scopes](./api.md#scopes).
 
-## Other drivers
+## Other setups
 
-Replace `memory.ts` with one of these; `pnpm exec mnemocyte migrate` stays the
-same. In `index.ts`, import the client the file exports and end it the
-driver's way: `pool.end()` for node-postgres, `sql.end()` or `pool.end()`
-for Drizzle, and `client.close()` or `db.close()` for PGlite. How
-Mnemocyte uses each driver is in [connect](./postgres.md#connect).
-
-### node-postgres
-
-```bash
-pnpm add pg
-pnpm add -D @types/pg
-```
-
-```ts
-import { createMemory } from "mnemocyte";
-import { openaiEmbedder } from "mnemocyte/embedders";
-import pg from "pg";
-
-export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-
-export const memory = createMemory({
-  namespace: "my-agent",
-  store: pool,
-  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
-});
-```
-
-Pass a `Pool`; a `pg.Client` throws `"CONFIG"`.
-
-### Drizzle
-
-Drizzle over postgres.js:
-
-```bash
-pnpm add drizzle-orm
-```
-
-```ts
-import { drizzle } from "drizzle-orm/postgres-js";
-import { createMemory } from "mnemocyte";
-import { openaiEmbedder } from "mnemocyte/embedders";
-import postgres from "postgres";
-
-export const sql = postgres(process.env.DATABASE_URL!);
-export const db = drizzle({ client: sql });
-
-export const memory = createMemory({
-  namespace: "my-agent",
-  store: db,
-  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
-});
-```
-
-Drizzle over node-postgres:
-
-```bash
-pnpm add drizzle-orm pg
-```
-
-```ts
-import { drizzle } from "drizzle-orm/node-postgres";
-import { createMemory } from "mnemocyte";
-import { openaiEmbedder } from "mnemocyte/embedders";
-import pg from "pg";
-
-export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-export const db = drizzle({ client: pool });
-
-export const memory = createMemory({
-  namespace: "my-agent",
-  store: db,
-  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
-});
-```
-
-Drizzle over PGlite (see [PGlite](#pglite) below):
-
-```bash
-pnpm add drizzle-orm @electric-sql/pglite @electric-sql/pglite-pgvector
-```
-
-```ts
-import { PGlite } from "@electric-sql/pglite";
-import { vector } from "@electric-sql/pglite-pgvector";
-import { drizzle } from "drizzle-orm/pglite";
-import { createMemory } from "mnemocyte";
-import { openaiEmbedder } from "mnemocyte/embedders";
-
-export const client = await PGlite.create({
-  dataDir: "./memory-data",
-  extensions: { vector },
-});
-export const db = drizzle({ client });
-
-export const memory = createMemory({
-  namespace: "my-agent",
-  store: db,
-  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
-});
-```
-
-Your Drizzle schema does not need Mnemocyte's tables.
-
-### PGlite
-
-[PGlite](https://pglite.dev) runs Postgres inside your process, so it needs
-neither Docker nor `DATABASE_URL`:
-
-```bash
-pnpm add @electric-sql/pglite @electric-sql/pglite-pgvector
-echo "memory-data" >> .gitignore
-```
-
-```ts
-import { PGlite } from "@electric-sql/pglite";
-import { vector } from "@electric-sql/pglite-pgvector";
-import { createMemory } from "mnemocyte";
-import { openaiEmbedder } from "mnemocyte/embedders";
-
-export const db = await PGlite.create({
-  dataDir: "./memory-data",
-  extensions: { vector },
-});
-
-export const memory = createMemory({
-  namespace: "my-agent",
-  store: db,
-  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
-});
-```
-
-A data folder opens in one process at a time, so run
-`pnpm exec mnemocyte migrate` while the app is stopped, or call
-`migrate({ memory, createExtension: true })` when the app starts.
-
-## Prototype without a database
-
-Leave out `store` and memories live in process memory until it exits. Do
-step 1 without the `postgres` package, put only `OPENAI_API_KEY` in `.env`,
-skip steps 2 and 5, and use this `memory.ts`:
-
-```ts
-import { createMemory } from "mnemocyte";
-import { openaiEmbedder } from "mnemocyte/embedders";
-
-export const memory = createMemory({
-  namespace: "my-agent",
-  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
-});
-```
-
-In `index.ts` from step 6, drop the `sql` import and the `sql.end()` line.
-Moving to Postgres later means steps 2 to 5, with the same calls.
+- **node-postgres, Neon, PGlite or Drizzle.** Pass that client as `store`
+  ([connect](./postgres.md#connect)), and in step 5 end it the driver's
+  way instead of `sql.end()`. With `pg` or PGlite, alone or under
+  `drizzle-orm`, in `package.json`, `init` writes the file for it, and it
+  imports your app's own Drizzle client, Neon's included, when it finds
+  one. PGlite runs Postgres inside your process, without Docker; create
+  it with `extensions: { vector }` ([PGlite](./postgres.md#pglite)).
+- **libSQL or Turso.** See the [libSQL guide](./libsql.md).
+- **No database yet.** Leave out `store`, as in the
+  [README](../../README.md#usage), and memories live in process memory
+  until it exits. Skip `postgres` in step 1 and steps 2 and 4, and drop
+  `sql` from step 5's `index.ts`. `init` writes this file when
+  `package.json` lists no driver.
+- **Next.js on Neon.** See the [recipe](./recipes.md#nextjs-on-neon).
 
 ## Next
 

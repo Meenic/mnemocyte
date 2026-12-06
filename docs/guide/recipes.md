@@ -1,7 +1,7 @@
 # Recipes
 
 Short, copyable answers to common tasks. Each one assumes the `memory.ts`
-from [getting started](./getting-started.md#4-write-memoryts), which exports
+from [getting started](./getting-started.md#3-write-memoryts), which exports
 a `memory` client.
 
 ## A chat route with memory

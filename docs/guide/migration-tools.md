@@ -39,7 +39,8 @@ yourself: with them, a failed file left nothing in either case.
 
 Every tool also applied the printed file for an empty database, for a
 database with a schema name and for an upgrade from 1.5 (dbmate needs
-`search_path`, below), and `mnemocyte check` then reported `6 of 6 applied`.
+`search_path`, below), and `mnemocyte check` then reported every
+migration applied.
 The upgrade started from the 1.5 schema installed with `psql`, which Flyway
 needed baselined and Prisma had as its first migration. The runs used the
 Postgres image from CI (pgvector 0.8.7) and a superuser.

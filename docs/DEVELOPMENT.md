@@ -1037,8 +1037,8 @@ when the release calls it (`workflow_call`). It has these jobs:
   project and `lint:package` pack. `apps/site/AGENTS.md` is on the Links
   list because `CONTRIBUTING.md` links to it.
 - `docs/guide/getting-started.md` is on the Node list because
-  `test/cli/init.test.ts` compares its `memory.ts` blocks with the
-  `mnemocyte init` templates. A test or script that starts reading another
+  `test/cli/init.test.ts` compares its `memory.ts` and Ollama blocks with
+  the `mnemocyte init` templates. A test or script that starts reading another
   file needs that file on its job's list.
 - The MCP list has `packages/mnemocyte/src/**` because `@mnemocyte/mcp`
   builds against that source's `dist/`. `packages/loader/**` is on the

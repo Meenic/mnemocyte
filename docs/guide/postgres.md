@@ -26,384 +26,6 @@ created. You create the schema with the `mnemocyte migrate` command, with
 the `migrate()` function, by applying the bundled SQL files yourself, or
 [with drizzle-kit](#manage-the-tables-with-drizzle-kit).
 
-## Install the schema
-
-Run the command that ships with the package, in your project:
-
-```bash
-pnpm exec mnemocyte migrate
-```
-
-It loads the `memory.ts` where your app creates its client, so it migrates
-the database your app uses at your embedder's dimensions. The same command
-upgrades an existing installation, so run it on every deploy. It asks
-before it enables pgvector; `--yes` answers the question in CI.
-
-Keyword search uses English rules unless you pick another
-[language](#keyword-search-language) on this first run.
-
-`pnpm exec mnemocyte check` reports the pgvector version, the applied
-migrations, the dimensions and the keyword search language, and exits 1
-when something is wrong. Where
-the command looks for `memory.ts`, and every flag, are in the
-[CLI guide](./cli.md).
-
-Until the schema is installed or upgraded, a call that needs a missing
-Mnemocyte table or column throws `"MIGRATION"`. The message repeats the
-driver's text (for example `relation "mnemocyte_memories" does not exist`),
-says to run `mnemocyte migrate` (with your package manager's runner, such
-as `pnpm exec`) and links here; the driver error is the
-`cause`.
-
-### Migrate from code
-
-`migrate()` is the function behind the command, for a deploy script of your
-own, for PGlite, or for a memory file the command cannot load:
-
-```ts
-import { createMemory, migrate } from "mnemocyte";
-import postgres from "postgres";
-
-const sql = postgres(process.env.DATABASE_URL!);
-const memory = createMemory({ store: sql, embedder });
-
-const { applied, adopted, extensionCreated } = await migrate({
-  memory,
-  createExtension: true,
-});
-```
-
-`migrate` takes the store and the dimensions (`embedder.dimensions`) from
-the client. A deploy script without a client can pass them itself:
-`migrate({ store, dimensions: 1536 })`. Its options and results are in the
-[API reference](./api.md#migrate).
-
-### Enabling pgvector
-
-pgvector has to be enabled in each database before the first install. When
-it is missing, the command asks to run `CREATE EXTENSION IF NOT EXISTS
-vector`, and `migrate({ createExtension: true })` runs it. Either way it
-runs in the same transaction as the schema, so a failed install leaves
-neither behind.
-
-pgvector is not a trusted extension, so this needs a superuser or the admin
-role your provider gives you (`rds_superuser` on RDS, `neon_superuser` on
-Neon, `postgres` on Supabase). A role without it gets `"MIGRATION"` with a
-message saying so, and so does a server that does not have pgvector
-installed.
-
-When the app's role may not create extensions, answer no (or leave the
-option off) and have an admin enable pgvector once:
-
-```bash
-psql "$DATABASE_URL" -c 'CREATE EXTENSION IF NOT EXISTS vector;'
-```
-
-### Check a deploy with `dryRun`
-
-`pnpm exec mnemocyte migrate --dry-run` prints what a run would apply. In
-code, `dryRun: true` reads the database in one read-only transaction and
-returns the `applied`, `adopted` and `extensionCreated` a real run would
-return, and changes nothing:
-
-```ts
-const plan = await migrate({ memory, createExtension: true, dryRun: true });
-// { applied: ["0006_drop_old_scope_key_index"], adopted: [], extensionCreated: false }
-```
-
-It throws the errors a real run would throw before its first change: a
-missing pgvector, dimensions that do not match, a schema it cannot place.
-It cannot tell whether a migration will fail partway through, for example
-on data; only running it shows that.
-
-### What `migrate` does
-
-It depends on what the database already has:
-
-- **No Mnemocyte tables:** creates the current schema in one transaction
-  for `dimensions` (required here) and records every migration as applied.
-- **Tables from `migrate`:** applies the migrations that are not recorded
-  yet, in order. When there are none it changes nothing.
-- **Tables installed with `psql` or drizzle-kit:** works out which
-  migrations were applied from the schema itself, records them as
-  `adopted` without running them, then applies the rest. A schema that
-  matches no migration, such as one left half-applied by `psql -f` without
-  the flags below, throws `"MIGRATION"` and changes nothing.
-
-Each migration runs in its own transaction, which starts by taking a
-transaction-level advisory lock (`pg_advisory_xact_lock`). Two app
-instances that migrate at the same time take turns, and the second one
-finds the work done. The lock ends with the transaction, so it also works
-through transaction-mode poolers such as PgBouncer and Supavisor, which do
-not support session-level locks. A failing migration rolls back; the ones
-before it stay applied.
-
-`dimensions` decides the embedding column. pgvector's HNSW index holds at
-most 2,000 dimensions of `vector`, so above 2,000 the column is `halfvec`
-(16-bit floats, half the storage), indexed with `halfvec_cosine_ops`.
-`halfvec` indexes stop at 4,000 dimensions, and `migrate` refuses anything
-larger. The choice is recorded in `mnemocyte_meta.vector_type` and fixed
-for the installation; a different `dimensions` later throws `"CONFIG"`.
-
-`migrate` needs a driver with interactive transactions. When the app uses
-Neon's HTTP driver, `mnemocyte migrate` opens Neon's `Pool` for it, and
-`migrate()` in code needs a `Pool` of your own ([Neon](#neon) shows both).
-
-### Apply the SQL files yourself
-
-The same SQL ships in `node_modules/mnemocyte/migrations/` for teams that
-run migrations with their own tools. `-v ON_ERROR_STOP=1
---single-transaction` makes `psql` stop at the first error and roll the
-whole file back, so a failed run never leaves a partial schema. Without
-those flags, `psql -f` keeps going after an error.
-
-```bash
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f node_modules/mnemocyte/migrations/fresh-install.sql
-```
-
-`fresh-install.sql` creates the schema for 1536-dimension embeddings, such
-as OpenAI's `text-embedding-3-small`. Use it only on a database that has
-no Mnemocyte tables yet. For another size, render the schema with
-`mnemocyte sql` and apply that file instead:
-
-```bash
-pnpm exec mnemocyte sql --dimensions 768 --out migrations/0000_initial.768.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f migrations/0000_initial.768.sql
-```
-
-`sql` needs no database; without `--dimensions` it takes the size from
-your memory file's embedder. The rendered file is a complete schema, so do
-not also apply the numbered migrations. If you switch to `migrate` later,
-it adopts a schema installed this way.
-
-### Apply the SQL with your own migration tool
-
-When another tool runs your migrations (Prisma Migrate, the Supabase CLI,
-Flyway, dbmate, Knex, node-pg-migrate), have Mnemocyte print what it would
-apply to your database, and put that in a new migration of your tool:
-
-```bash
-pnpm exec mnemocyte migrate --dry-run --sql --out mnemocyte.sql
-```
-
-It reads the database your memory file uses (or `DATABASE_URL`) and
-changes nothing. The file holds:
-
-- on a database without Mnemocyte tables, the whole schema, with
-  `CREATE EXTENSION IF NOT EXISTS vector` and, for a
-  [schema name](#keep-the-tables-in-their-own-schema),
-  `CREATE SCHEMA IF NOT EXISTS` first, so it also works on another empty
-  database, such as the shadow database Prisma Migrate replays into;
-- on an existing installation, the migrations that are not applied yet;
-- the `mnemocyte_migrations` table and its rows, so `mnemocyte migrate`
-  and `check` see the work as done.
-
-The comment at the top says which state the file starts from. Apply it
-only to databases in that state: print it after each Mnemocyte upgrade,
-against a database your tool has brought up to date, such as your
-development database. When nothing is pending, it prints a comment, and
-`--out` writes no file.
-
-Apply it in one transaction, so a failure leaves nothing behind. Do not add
-`BEGIN` or `COMMIT` where your tool already wraps the file: they would
-commit early. With a schema name, the file puts the schema first on
-`search_path` until the transaction ends, and it stops with an error
-before creating any table when it runs outside one.
-
-The file starts with `pg_advisory_xact_lock`, the lock `migrate` takes, so
-it waits for a `migrate` that is running at the same time.
-`CREATE EXTENSION IF NOT EXISTS vector` needs no privilege when pgvector is
-already enabled; otherwise it needs an admin role
-([enabling pgvector](#enabling-pgvector)). The command is Postgres only.
-
-Each tool's steps, and which of them wrap the file in a transaction, are in
-[Your own migration tool](./migration-tools.md).
-
-## Keep the tables in their own schema
-
-By default the tables go wherever your connection's `search_path` points,
-which is `public` on a standard setup. To keep them in a schema of their
-own, such as `memory`, pass `schemaName` to `postgresStore`:
-
-```ts
-import { createMemory } from "mnemocyte";
-import { postgresStore } from "mnemocyte/postgres";
-
-export const memory = createMemory({
-  store: postgresStore({ client: sql, schemaName: "memory" }),
-  embedder,
-});
-```
-
-Then run `mnemocyte migrate` as usual. On a fresh install it creates the
-schema when it is missing and puts every Mnemocyte table there, the
-`mnemocyte_migrations` tracking table too. Every query names the schema,
-so the app finds the tables whatever `search_path` says.
-
-- The name is lower case letters, digits and underscores, up to 63
-  characters, and cannot start with a digit or `pg_`. Anything else throws
-  `"CONFIG"` when `postgresStore` is called.
-- Creating a schema needs the `CREATE` privilege on the database. Without
-  it, `migrate` fails with `"MIGRATION"` and changes nothing; have an admin
-  run `CREATE SCHEMA memory AUTHORIZATION your_role;` once, and `migrate`
-  uses that schema.
-- pgvector stays where it is. Its `vector` type must still be on
-  `search_path`, as it is when pgvector lives in `public`.
-- `createMemory({ store: sql })` always uses `search_path`. Wrap the client
-  in `postgresStore` to pick a schema.
-- Without a memory file, the CLI takes `--schema memory`, and
-  `mnemocyte sql --schema memory` prints SQL that creates the schema and
-  puts it first on `search_path` before the tables.
-- Each schema holds its own installation, with its own embedding size and
-  keyword search language.
-- Every process that uses the installation must run Mnemocyte 1.2 or
-  later. A 1.1 client ignores `schemaName` and looks for the tables on
-  `search_path`.
-
-### Move an existing installation
-
-`migrate` never moves tables. If your app already keeps its memories in
-`public` and you add `schemaName`, `migrate` stops with `"CONFIG"`
-(`INSTALLATION_ELSEWHERE`) instead of installing an empty copy next to
-them. Move the tables yourself, in one transaction:
-
-```sql
-BEGIN;
--- Waits for a migrate that is running right now.
-SELECT pg_advisory_xact_lock(7885351518266947956);
-CREATE SCHEMA memory;
-ALTER TABLE public.mnemocyte_memories SET SCHEMA memory;
-ALTER TABLE public.mnemocyte_events SET SCHEMA memory;
-ALTER TABLE public.mnemocyte_meta SET SCHEMA memory;
-ALTER TABLE public.mnemocyte_migrations SET SCHEMA memory;
-COMMIT;
-```
-
-Indexes and constraints move with their tables, and the consolidation
-link between memories keeps working. No rows are copied, so it is quick,
-but each `ALTER TABLE` waits for the queries running on its table. Skip the
-last `ALTER TABLE` if you installed with `psql` and have no
-`mnemocyte_migrations`.
-
-An app without `schemaName` stops finding the tables as soon as this
-commits and throws `"MIGRATION"`, so stop the app for the move, or deploy
-the `schemaName` change right after it. `mnemocyte check --schema memory`
-then reports the moved installation.
-
-The same check means `migrate` will not make a fresh install in a schema
-while `search_path` finds Mnemocyte tables somewhere else. To keep a
-second installation next to the one in `public`, apply the output of
-`mnemocyte sql --schema <name>` with `psql`; `migrate` adopts it after
-that.
-
-## Manage the tables with drizzle-kit
-
-If drizzle-kit already runs your app's migrations, it can run Mnemocyte's
-too. `mnemocyte generate` writes the tables as a Drizzle schema file:
-
-```bash
-pnpm exec mnemocyte generate --adapter drizzle
-```
-
-It writes `mnemocyte-schema.ts` (`--out` picks another path) for your
-memory file's embedding size, or for `--dimensions`. Like `sql`, it takes
-`--text-search-config` and `--schema` (or your store's `schemaName`) and
-never connects to a database. The file is written for drizzle-orm 0.45
-and exports `mnemocyteMemories`, `mnemocyteEvents` and `mnemocyteMeta`.
-
-Add it to your `drizzle.config.ts`:
-
-```ts
-import { defineConfig } from "drizzle-kit";
-
-export default defineConfig({
-  dialect: "postgresql",
-  schema: ["./src/db/schema.ts", "./mnemocyte-schema.ts"],
-  out: "./drizzle",
-  dbCredentials: { url: process.env.DATABASE_URL ?? "" },
-});
-```
-
-drizzle-kit cannot write the pgvector extension. It goes in a custom
-migration, which `drizzle-kit generate --custom` creates empty for you to
-fill. `generate` prints the steps:
-
-1. Unless pgvector is enabled already,
-   `pnpm exec drizzle-kit generate --custom --name=pgvector`, and put
-   `CREATE EXTENSION IF NOT EXISTS vector;` in the new file.
-2. `pnpm exec drizzle-kit generate` for the tables and their indexes.
-3. `pnpm exec drizzle-kit migrate`, then `pnpm exec mnemocyte check`.
-
-`check` says the migrations are "not recorded". That is expected:
-drizzle-kit keeps its own history, so Mnemocyte's `mnemocyte_migrations`
-table does not exist. It also notes that `mnemocyte_meta` has no
-`installation` row yet: your app's first `add` or `search` writes it,
-with the size from the embedding column and your embedder's model.
-
-Before 1.6, a second custom migration created the unique key index and
-inserted that row; the index is in the schema file now. A 1.5 client
-cannot use tables set up this way: it throws `"INSTALLATION_INVALID"`
-without the row, and its keyed and unkeyed `add`s fail with "no unique or
-exclusion constraint matching the ON CONFLICT specification" without the
-1.5 key index. If you might roll back to 1.5, add both yourself, with your
-embedding size and `halfvec` above 2,000 dimensions:
-
-```sql
-INSERT INTO "mnemocyte_meta" ("key", "embedding_dimensions", "vector_type") VALUES ('installation', 1536, 'vector');
-CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;
-```
-
-From then on, drizzle-kit manages these tables:
-
-- **Don't run `mnemocyte migrate` on them.** It would record Mnemocyte's
-  migrations and later apply new ones that drizzle-kit applies too.
-- **Don't use `drizzle-kit push` on them.** drizzle-kit 0.31 reads the
-  unique key index back wrong (drizzle-orm issue
-  [#6386](https://github.com/drizzle-team/drizzle-orm/issues/6386)), so
-  every push drops it and builds it again: writes wait for the build, and
-  an `add` with a `key` between the two statements can fail. Installations set up before
-  1.6 also keep a key index that is not in the schema file (below), which
-  push would drop.
-- **After a Mnemocyte upgrade,** run `generate` again. You don't need to
-  repeat any flag: it keeps the embedding size, schema and keyword search
-  language of the file it wrote. It replaces its own file, never one it
-  did not write. Then run `drizzle-kit generate`, read the migration, and
-  `drizzle-kit migrate`. When nothing changed, `generate` says the file is
-  up to date. A release that adds a migration lists it under "Schema" in
-  the [changelog](../../CHANGELOG.md): what `drizzle-kit generate` should
-  write, whether it rewrites a table or drops a column, and what to
-  change in the SQL when drizzle-kit would lose data that Mnemocyte's own
-  migration keeps.
-- **Upgrading from 1.5,** `drizzle-kit generate` writes one
-  `CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_expr_idx"`; it
-  rewrites no table. Writes to `mnemocyte_memories` wait while it builds
-  (about 1.6 s per million keyed memories).
-- **Upgrading from 1.6 to 1.7,** `drizzle-kit generate` writes nothing. If
-  you set up drizzle-kit before 1.6, your custom migration created
-  `mnemocyte_memories_scope_key_idx`, which drizzle-kit does not know, so
-  drop it in a new custom migration once every process runs 1.6 or later
-  (put your schema name in front of it if the tables have one). Until
-  then `mnemocyte check` lists `0006_drop_old_scope_key_index` as pending;
-  don't run `mnemocyte migrate` for it:
-
-  ```sql
-  DROP INDEX IF EXISTS "mnemocyte_memories_scope_key_idx";
-  ```
-
-  The drop is quick, but it waits for running queries on
-  `mnemocyte_memories`, and reads and writes that arrive meanwhile wait
-  behind it.
-- **To change the [keyword search language](#keyword-search-language),**
-  run `generate` with the new `--text-search-config` (it is the only time
-  the flag is needed), then
-  `drizzle-kit generate`. drizzle-kit drops the keyword column and adds it
-  back, which drops its index too, so `generate` prints a `CREATE INDEX`
-  and an `ANALYZE` to add to the end of that migration before you apply it.
-  The rewrite takes as long as described there.
-- **The embedding size and the schema stay.** `generate` refuses to
-  change either in an existing file, as `migrate` does for an
-  installation; `--out` writes a file for a new installation instead.
-
 ## Connect
 
 Pass the client your app already has as `store`. Mnemocyte recognises it
@@ -635,6 +257,352 @@ whose executor has only `batch` opens one on `DATABASE_URL` with the
 Drivers are checked first, so an executor object must not also have
 PGlite's `exec` or a pool's `connect` and `totalCount`.
 
+## Install the schema
+
+Run the command that ships with the package, in your project:
+
+```bash
+pnpm exec mnemocyte migrate
+```
+
+It loads the `memory.ts` where your app creates its client, so it migrates
+the database your app uses at your embedder's dimensions. The same command
+upgrades an existing installation, so run it on every deploy. It asks
+before it enables pgvector; `--yes` answers the question in CI.
+
+Keyword search uses English rules unless you pick another
+[language](#keyword-search-language) on this first run.
+
+`pnpm exec mnemocyte check` reports the pgvector version, the applied
+migrations, the dimensions and the keyword search language, and exits 1
+when something is wrong. Where
+the command looks for `memory.ts`, and every flag, are in the
+[CLI guide](./cli.md).
+
+Until the schema is installed or upgraded, a call that needs a missing
+Mnemocyte table or column throws `"MIGRATION"`. The message repeats the
+driver's text (for example `relation "mnemocyte_memories" does not exist`),
+says to run `mnemocyte migrate` (with your package manager's runner, such
+as `pnpm exec`) and links here; the driver error is the
+`cause`.
+
+### Migrate from code
+
+`migrate()` is the function behind the command, for a deploy script of your
+own, for PGlite, or for a memory file the command cannot load:
+
+```ts
+import { createMemory, migrate } from "mnemocyte";
+import postgres from "postgres";
+
+const sql = postgres(process.env.DATABASE_URL!);
+const memory = createMemory({ store: sql, embedder });
+
+const { applied, adopted, extensionCreated } = await migrate({
+  memory,
+  createExtension: true,
+});
+```
+
+`migrate` takes the store and the dimensions (`embedder.dimensions`) from
+the client. A deploy script without a client can pass them itself:
+`migrate({ store, dimensions: 1536 })`. Its options and results are in the
+[API reference](./api.md#migrate).
+
+### Enabling pgvector
+
+pgvector has to be enabled in each database before the first install. When
+it is missing, the command asks to run `CREATE EXTENSION IF NOT EXISTS
+vector`, and `migrate({ createExtension: true })` runs it. Either way it
+runs in the same transaction as the schema, so a failed install leaves
+neither behind.
+
+pgvector is not a trusted extension, so this needs a superuser or the admin
+role your provider gives you (`rds_superuser` on RDS, `neon_superuser` on
+Neon, `postgres` on Supabase). A role without it gets `"MIGRATION"` with a
+message saying so, and so does a server that does not have pgvector
+installed.
+
+When the app's role may not create extensions, answer no (or leave the
+option off) and have an admin enable pgvector once:
+
+```bash
+psql "$DATABASE_URL" -c 'CREATE EXTENSION IF NOT EXISTS vector;'
+```
+
+### Check a deploy with `dryRun`
+
+`pnpm exec mnemocyte migrate --dry-run` prints what a run would apply. In
+code, `dryRun: true` reads the database in one read-only transaction and
+returns the `applied`, `adopted` and `extensionCreated` a real run would
+return, and changes nothing:
+
+```ts
+const plan = await migrate({ memory, createExtension: true, dryRun: true });
+// { applied: ["0006_drop_old_scope_key_index"], adopted: [], extensionCreated: false }
+```
+
+It throws the errors a real run would throw before its first change: a
+missing pgvector, dimensions that do not match, a schema it cannot place.
+It cannot tell whether a migration will fail partway through, for example
+on data; only running it shows that.
+
+### What `migrate` does
+
+It depends on what the database already has:
+
+- **No Mnemocyte tables:** creates the current schema in one transaction
+  for `dimensions` (required here) and records every migration as applied.
+- **Tables from `migrate`:** applies the migrations that are not recorded
+  yet, in order. When there are none it changes nothing.
+- **Tables installed with `psql` or drizzle-kit:** works out which
+  migrations were applied from the schema itself, records them as
+  `adopted` without running them, then applies the rest. A schema that
+  matches no migration, such as one left half-applied by `psql -f` without
+  the flags below, throws `"MIGRATION"` and changes nothing.
+
+Each migration runs in its own transaction, which starts by taking a
+transaction-level advisory lock (`pg_advisory_xact_lock`). Two app
+instances that migrate at the same time take turns, and the second one
+finds the work done. The lock ends with the transaction, so it also works
+through transaction-mode poolers such as PgBouncer and Supavisor, which do
+not support session-level locks. A failing migration rolls back; the ones
+before it stay applied.
+
+`dimensions` decides the embedding column. pgvector's HNSW index holds at
+most 2,000 dimensions of `vector`, so above 2,000 the column is `halfvec`
+(16-bit floats, half the storage), indexed with `halfvec_cosine_ops`.
+`halfvec` indexes stop at 4,000 dimensions, and `migrate` refuses anything
+larger. The choice is recorded in `mnemocyte_meta.vector_type` and fixed
+for the installation; a different `dimensions` later throws `"CONFIG"`.
+
+`migrate` needs a driver with interactive transactions. When the app uses
+Neon's HTTP driver, `mnemocyte migrate` opens Neon's `Pool` for it, and
+`migrate()` in code needs a `Pool` of your own ([Neon](#neon) shows both).
+
+### Apply the SQL files yourself
+
+The same SQL ships in `node_modules/mnemocyte/migrations/` for teams that
+run migrations with their own tools. `-v ON_ERROR_STOP=1
+--single-transaction` makes `psql` stop at the first error and roll the
+whole file back, so a failed run never leaves a partial schema. Without
+those flags, `psql -f` keeps going after an error.
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f node_modules/mnemocyte/migrations/fresh-install.sql
+```
+
+`fresh-install.sql` creates the schema for 1536-dimension embeddings, such
+as OpenAI's `text-embedding-3-small`. Use it only on a database that has
+no Mnemocyte tables yet. For another size, render the schema with
+`mnemocyte sql` and apply that file instead:
+
+```bash
+pnpm exec mnemocyte sql --dimensions 768 --out migrations/0000_initial.768.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f migrations/0000_initial.768.sql
+```
+
+`sql` needs no database; without `--dimensions` it takes the size from
+your memory file's embedder. The rendered file is a complete schema, so do
+not also apply the numbered migrations. If you switch to `migrate` later,
+it adopts a schema installed this way.
+
+### Apply the SQL with your own migration tool
+
+When another tool runs your migrations (Prisma Migrate, the Supabase CLI,
+Flyway, dbmate, Knex, node-pg-migrate), have Mnemocyte print what it would
+apply to your database, and put that in a new migration of your tool:
+
+```bash
+pnpm exec mnemocyte migrate --dry-run --sql --out mnemocyte.sql
+```
+
+It reads the database your memory file uses (or `DATABASE_URL`) and
+changes nothing. The file holds:
+
+- on a database without Mnemocyte tables, the whole schema, with
+  `CREATE EXTENSION IF NOT EXISTS vector` and, for a
+  [schema name](#keep-the-tables-in-their-own-schema),
+  `CREATE SCHEMA IF NOT EXISTS` first, so it also works on another empty
+  database, such as the shadow database Prisma Migrate replays into;
+- on an existing installation, the migrations that are not applied yet;
+- the `mnemocyte_migrations` table and its rows, so `mnemocyte migrate`
+  and `check` see the work as done.
+
+The comment at the top says which state the file starts from. Apply it
+only to databases in that state: print it after each Mnemocyte upgrade,
+against a database your tool has brought up to date, such as your
+development database. When nothing is pending, it prints a comment, and
+`--out` writes no file.
+
+Apply it in one transaction, so a failure leaves nothing behind. Do not add
+`BEGIN` or `COMMIT` where your tool already wraps the file: they would
+commit early. With a schema name, the file puts the schema first on
+`search_path` until the transaction ends, and it stops with an error
+before creating any table when it runs outside one.
+
+The file starts with `pg_advisory_xact_lock`, the lock `migrate` takes, so
+it waits for a `migrate` that is running at the same time.
+`CREATE EXTENSION IF NOT EXISTS vector` needs no privilege when pgvector is
+already enabled; otherwise it needs an admin role
+([enabling pgvector](#enabling-pgvector)). The command is Postgres only.
+
+Each tool's steps, and which of them wrap the file in a transaction, are in
+[Your own migration tool](./migration-tools.md).
+
+## Keep the tables in their own schema
+
+By default the tables go wherever your connection's `search_path` points,
+which is `public` on a standard setup. To keep them in a schema of their
+own, such as `memory`, pass `schemaName` to `postgresStore`:
+
+```ts
+import { createMemory } from "mnemocyte";
+import { postgresStore } from "mnemocyte/postgres";
+
+export const memory = createMemory({
+  store: postgresStore({ client: sql, schemaName: "memory" }),
+  embedder,
+});
+```
+
+Then run `mnemocyte migrate` as usual. On a fresh install it creates the
+schema when it is missing and puts every Mnemocyte table there, the
+`mnemocyte_migrations` tracking table too. Every query names the schema,
+so the app finds the tables whatever `search_path` says.
+
+- The name is lower case letters, digits and underscores, up to 63
+  characters, and cannot start with a digit or `pg_`. Anything else throws
+  `"CONFIG"` when `postgresStore` is called.
+- Creating a schema needs the `CREATE` privilege on the database. Without
+  it, `migrate` fails with `"MIGRATION"` and changes nothing; have an admin
+  run `CREATE SCHEMA memory AUTHORIZATION your_role;` once, and `migrate`
+  uses that schema.
+- pgvector stays where it is. Its `vector` type must still be on
+  `search_path`, as it is when pgvector lives in `public`.
+- `createMemory({ store: sql })` always uses `search_path`. Wrap the client
+  in `postgresStore` to pick a schema.
+- Without a memory file, the CLI takes `--schema memory`, and
+  `mnemocyte sql --schema memory` prints SQL that creates the schema and
+  puts it first on `search_path` before the tables.
+- Each schema holds its own installation, with its own embedding size and
+  keyword search language.
+
+### Move an existing installation
+
+`migrate` never moves tables. If your app already keeps its memories in
+`public` and you add `schemaName`, `migrate` stops with `"CONFIG"`
+(`INSTALLATION_ELSEWHERE`) instead of installing an empty copy next to
+them. Move the tables yourself, in one transaction:
+
+```sql
+BEGIN;
+-- Waits for a migrate that is running right now.
+SELECT pg_advisory_xact_lock(7885351518266947956);
+CREATE SCHEMA memory;
+ALTER TABLE public.mnemocyte_memories SET SCHEMA memory;
+ALTER TABLE public.mnemocyte_events SET SCHEMA memory;
+ALTER TABLE public.mnemocyte_meta SET SCHEMA memory;
+ALTER TABLE public.mnemocyte_migrations SET SCHEMA memory;
+COMMIT;
+```
+
+Indexes and constraints move with their tables, and the consolidation
+link between memories keeps working. No rows are copied, so it is quick,
+but each `ALTER TABLE` waits for the queries running on its table. Skip the
+last `ALTER TABLE` if you installed with `psql` and have no
+`mnemocyte_migrations`.
+
+An app without `schemaName` stops finding the tables as soon as this
+commits and throws `"MIGRATION"`, so stop the app for the move, or deploy
+the `schemaName` change right after it. `mnemocyte check --schema memory`
+then reports the moved installation.
+
+The same check means `migrate` will not make a fresh install in a schema
+while `search_path` finds Mnemocyte tables somewhere else. To keep a
+second installation next to the one in `public`, apply the output of
+`mnemocyte sql --schema <name>` with `psql`; `migrate` adopts it after
+that.
+
+## Manage the tables with drizzle-kit
+
+If drizzle-kit already runs your app's migrations, it can run Mnemocyte's
+too. `mnemocyte generate` writes the tables as a Drizzle schema file:
+
+```bash
+pnpm exec mnemocyte generate --adapter drizzle
+```
+
+It writes `mnemocyte-schema.ts` (`--out` picks another path) for your
+memory file's embedding size, or for `--dimensions`. Like `sql`, it takes
+`--text-search-config` and `--schema` (or your store's `schemaName`) and
+never connects to a database. The file is written for drizzle-orm 0.45
+and exports `mnemocyteMemories`, `mnemocyteEvents` and `mnemocyteMeta`.
+
+Add it to your `drizzle.config.ts`:
+
+```ts
+import { defineConfig } from "drizzle-kit";
+
+export default defineConfig({
+  dialect: "postgresql",
+  schema: ["./src/db/schema.ts", "./mnemocyte-schema.ts"],
+  out: "./drizzle",
+  dbCredentials: { url: process.env.DATABASE_URL ?? "" },
+});
+```
+
+drizzle-kit cannot write the pgvector extension. It goes in a custom
+migration, which `drizzle-kit generate --custom` creates empty for you to
+fill. `generate` prints the steps:
+
+1. Unless pgvector is enabled already,
+   `pnpm exec drizzle-kit generate --custom --name=pgvector`, and put
+   `CREATE EXTENSION IF NOT EXISTS vector;` in the new file.
+2. `pnpm exec drizzle-kit generate` for the tables and their indexes.
+3. `pnpm exec drizzle-kit migrate`, then `pnpm exec mnemocyte check`.
+
+`check` says the migrations are "not recorded". That is expected:
+drizzle-kit keeps its own history, so Mnemocyte's `mnemocyte_migrations`
+table does not exist. It also notes that `mnemocyte_meta` has no
+`installation` row yet: your app's first `add` or `search` writes it,
+with the size from the embedding column and your embedder's model. A 1.5
+client cannot use tables set up this way; see
+[rolling back to 1.5](./upgrading.md#15--16).
+
+From then on, drizzle-kit manages these tables:
+
+- **Don't run `mnemocyte migrate` on them.** It would record Mnemocyte's
+  migrations and later apply new ones that drizzle-kit applies too.
+- **Don't use `drizzle-kit push` on them.** drizzle-kit 0.31 reads the
+  unique key index back wrong (drizzle-orm issue
+  [#6386](https://github.com/drizzle-team/drizzle-orm/issues/6386)), so
+  every push drops it and builds it again: writes wait for the build, and
+  an `add` with a `key` between the two statements can fail. Installations
+  set up before 1.6 may also keep a key index that is not in the schema
+  file ([1.6 → 1.7](./upgrading.md#16--17)), which push would drop.
+- **After a Mnemocyte upgrade,** run `generate` again. You don't need to
+  repeat any flag: it keeps the embedding size, schema and keyword search
+  language of the file it wrote. It replaces its own file, never one it
+  did not write. Then run `drizzle-kit generate`, read the migration, and
+  `drizzle-kit migrate`. When nothing changed, `generate` says the file is
+  up to date. A release that adds a migration lists it under "Schema" in
+  the [changelog](../../CHANGELOG.md): what `drizzle-kit generate` should
+  write, whether it rewrites a table or drops a column, and what to
+  change in the SQL when drizzle-kit would lose data that Mnemocyte's own
+  migration keeps. The [upgrading guide](./upgrading.md) says when a
+  release needs more from a drizzle-kit setup.
+- **To change the [keyword search language](#keyword-search-language),**
+  run `generate` with the new `--text-search-config` (it is the only time
+  the flag is needed), then
+  `drizzle-kit generate`. drizzle-kit drops the keyword column and adds it
+  back, which drops its index too, so `generate` prints a `CREATE INDEX`
+  and an `ANALYZE` to add to the end of that migration before you apply it.
+  The rewrite takes as long as described there.
+- **The embedding size and the schema stay.** `generate` refuses to
+  change either in an existing file, as `migrate` does for an
+  installation; `--out` writes a file for a new installation instead.
+
 ## Upgrade an existing installation
 
 Run `pnpm exec mnemocyte migrate` (or `migrate({ memory })` in code) after
@@ -669,30 +637,11 @@ an existing table is a migration you plan and run yourself.
 `0003_schema_v2.sql` (0.6) rewrites both tables under an `ACCESS EXCLUSIVE`
 lock and turns ids into UUIDs. Plan a maintenance window for large tables,
 and see [schema migration 0003](./upgrading.md#schema-migration-0003_schema_v2sql)
-for what changes and how to convert ids your app stores.
-
-`0004_audit_memory_id.sql` (1.1) rewrites `mnemocyte_events` under an
-`ACCESS EXCLUSIVE` lock to add its `memory_id` column, then builds an
-index on it. Audit reads and audited writes wait for both:
-on 1,000,000 events (150 MB) it took 9.6 s on a laptop, 8.5 s for the rewrite and 1.1 s for the index. Memory reads, and writes with the audit log off,
-do not wait; `deleteScope` does, since it also deletes the scope's events.
-Run it at a quiet time if your audit log is large, or trim it
-first with `pruneAuditLog`. The app keeps working before and after it, in
-either deploy order (see [upgrading](./upgrading.md#10--11)).
-
-`0005_scope_key_expression_index.sql` (1.6) builds a second unique index
-for keys. Searches and reads go on, but writes to `mnemocyte_memories`
-wait while it builds: about 1.6 s for 1,000,000 memories that all have a key,
-less with fewer keys. The app keeps working before and after it, in either
-deploy order (see [upgrading](./upgrading.md#15--16)).
-
-`0006_drop_old_scope_key_index.sql` (1.7) drops the key index that 1.5
-uses, so upgrade every process to 1.6 or later before it runs; 1.5's
-`add` fails after it. The drop takes an `ACCESS EXCLUSIVE` lock: it is
-quick, but it waits for running queries on `mnemocyte_memories` to finish,
-and reads and writes that arrive meanwhile wait behind it. If a long query
-might hold it up, run it at a quiet time. 1.6 and 1.7 keep working before
-and after it (see [upgrading](./upgrading.md#16--17)).
+for what changes and how to convert ids your app stores. What the later
+migrations lock, and how long they take, is in the upgrading guide:
+`0004` in [1.0 → 1.1](./upgrading.md#10--11), `0005` in
+[1.5 → 1.6](./upgrading.md#15--16) and `0006` in
+[1.6 → 1.7](./upgrading.md#16--17).
 
 ## One embedding model per installation
 
@@ -753,11 +702,6 @@ common words such as "the" (stop words). Postgres calls these rules a
 *text search configuration*. Mnemocyte uses `english` unless you pick
 another one when you install.
 
-Every process that uses the installation must run Mnemocyte 1.2 or later
-before you pick anything other than `english`. A 1.1 client always searches
-with `english`, so its keyword matches are lost on another configuration,
-and nothing tells you.
-
 Pick one with `--text-search-config` the first time you migrate:
 
 ```bash
@@ -813,8 +757,7 @@ change if you can (`ALTER ROLE … SET maintenance_work_mem = '1GB'`, or
 App processes that were already running keep using the old configuration
 for the words of a query until they restart, so their keyword matches get
 weaker (an `english` query stems "running" to "run", which a `simple`
-column does not contain). Restart them after the change. Restarting does
-not help a process still on 1.1; update it to 1.2 first.
+column does not contain). Restart them after the change.
 
 If drizzle-kit manages the tables, don't change the column by hand or with
 this command. Its schema file would still name the old language, and the

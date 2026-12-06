@@ -2555,3 +2555,20 @@ Dated 2026-10-26 unless noted.
       contact, without details, as GitHub's docs suggest. The file names
       the newest 1.x minor without a version number so it does not go
       stale, and promises no reply time.
+113. **Getting started keeps one path; init's other templates use
+    fixtures** (2026-12-06, landed with `docs/trim-guides`): the
+    maintainer chose, revising decision 37's "each file is a `memory.ts`
+    block of the getting-started guide":
+    - **One path: postgres.js with `init`.** The README already shows the
+      in-memory client, and `init` makes writing `memory.ts` one command.
+      node-postgres, Neon, PGlite, Drizzle, libSQL and the in-memory
+      backend are one "Other setups" list of links, mostly to
+      `guide/postgres.md#connect`, whose snippets stay short.
+    - **Fixtures for the other templates.** `test/cli/init.test.ts` holds
+      the postgres.js template to the guide's one `memory.ts` block and
+      the Ollama block to the `openai-compatible` templates, as before.
+      The other six templates are held to
+      `test/cli/fixtures/memory-<driver>.ts.txt`, which started as the
+      guide's blocks. Moving them to `guide/postgres.md` would have
+      turned its short Connect snippets into whole files, and the
+      in-memory file has no place in a Postgres guide.

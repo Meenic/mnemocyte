@@ -18,8 +18,9 @@ pnpm exec mnemocyte-mcp --entity-id user_123
 ```
 
 Run by hand, it waits for a client on standard input; press Ctrl+C to
-stop it. Usually your MCP client starts it, as shown below. It needs Node.js 22.18 or newer, like `mnemocyte`. The package is at 0.x,
-so its flags and tools can still change in a minor release; the
+stop it. Usually your MCP client starts it, as shown below. It needs
+Node.js 22.18 or newer, like `mnemocyte`. The package is at 0.x, so its
+flags and tools can still change in a minor release; the
 [changelog](../../packages/mcp/CHANGELOG.md) says when.
 
 ## How it works

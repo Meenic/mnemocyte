@@ -38,8 +38,9 @@ export interface CliArgs {
 	 */
 	readonly schema?: string;
 	/**
-	 * `--yes`: enable pgvector, rewrite for `text-search`, or re-embed for
-	 * `reembed`, without asking.
+	 * `--yes`: enable pgvector, rewrite for `text-search`, re-embed for
+	 * `reembed`, or replace a file of another size for `generate`, without
+	 * asking.
 	 */
 	readonly yes: boolean;
 	/**
@@ -109,7 +110,8 @@ Options
       --env-file <path>  Load this file instead of ./.env.local and ./.env
   -y, --yes              migrate: enable pgvector without asking;
                          text-search: rewrite without asking; reembed:
-                         re-embed or cancel without asking
+                         re-embed or cancel without asking; generate:
+                         replace a file of another size without asking
       --dry-run          migrate, init, text-search, reembed: show what
                          would run and change nothing; generate: print the
                          file
@@ -147,7 +149,7 @@ const COMMANDS: ReadonlySet<string> = new Set([
 
 /** Flags that only some commands read; anywhere else they are a mistake. */
 const COMMAND_FLAGS = {
-	yes: ["migrate", "text-search", "reembed"],
+	yes: ["migrate", "generate", "text-search", "reembed"],
 	"dry-run": ["migrate", "init", "generate", "text-search", "reembed"],
 	json: ["check", "migrate", "text-search"],
 	sql: ["migrate"],

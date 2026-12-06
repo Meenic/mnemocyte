@@ -22,13 +22,18 @@ import {
 	type InstallationReport,
 	inspectPostgresInstallation,
 } from "../../src/db/migrations/inspect.js";
-import { splitStatements } from "../../src/db/migrations/runner.js";
+import {
+	splitStatements,
+	vectorTypeFor,
+} from "../../src/db/migrations/runner.js";
+import { EMBEDDING_INDEX } from "../../src/db/queries/reembed.js";
 import {
 	LEGACY_SCOPE_KEY_INDEX,
 	postgresTables,
 	SCOPE_KEY_INDEX,
 } from "../../src/db/tables.js";
 import { toSqlExecutor } from "../../src/sql/clients.js";
+import { wordEmbedder } from "../fixtures/reembed.js";
 import { expectDefined } from "../helpers.js";
 import { openPGlite } from "./pglite.js";
 
@@ -221,6 +226,20 @@ async function readCatalog(db: PGlite, schema: string) {
 		indexes: indexes.rows,
 		meta: meta.rows,
 	};
+}
+
+/**
+ * The files on disk of the memories table and its HNSW index: a rewrite or
+ * an index build gives a new `relfilenode`.
+ */
+async function readFiles(db: PGlite) {
+	const files = await db.query(
+		`SELECT relname AS "name", relfilenode AS "file" FROM pg_catalog.pg_class
+		WHERE relname IN ('mnemocyte_memories', $1) ORDER BY relname`,
+		[EMBEDDING_INDEX],
+	);
+	expect(files.rows).toHaveLength(2);
+	return files.rows;
 }
 
 const VARIANTS: readonly Variant[] = [
@@ -432,6 +451,120 @@ describe("generate --adapter drizzle through drizzle-kit (PGlite)", () => {
 			released.id,
 		);
 		expect(await generateMigration(released, current)).toEqual([]);
+	});
+
+	// The steps generate prints after a size change: reembed switches the
+	// database first, then drizzle-kit's migration from the replaced file
+	// changes nothing once its index statements are deleted.
+	for (const [from, to] of [
+		[8, 12],
+		[1536, 3072],
+	] as const) {
+		test(`a switch from ${from} to ${to} dimensions, then drizzle-kit, matches a fresh install but for column order`, async () => {
+			const kit = await createDb();
+			const { module } = await installWithDrizzleKit(kit, { dimensions: from });
+			const scope = { namespace: "drizzle", entityId: "u" };
+			const old = createMemory({
+				store: kit,
+				embedder: wordEmbedder("model-a", from, 7),
+			});
+			for (const content of ["amber birch", "cobalt dune"]) {
+				await old.add({ scope, content });
+			}
+			const next = createMemory({
+				store: kit,
+				embedder: wordEmbedder("model-b", to, 11),
+			});
+			expect(
+				await next.experimental.reembed({ allNamespaces: true }),
+			).toMatchObject({ status: "done", reembedded: 2 });
+			const switched = await readFiles(kit);
+
+			const before = generateDrizzleJson(module);
+			const after = generateDrizzleJson(
+				(await loadSchema({ dimensions: to })).module,
+				before.id,
+			);
+			const generated = await generateMigration(before, after);
+			const alter = `ALTER TABLE "mnemocyte_memories" ALTER COLUMN "embedding" SET DATA TYPE ${vectorTypeFor(to)}(${to});`;
+			if (vectorTypeFor(from) === vectorTypeFor(to)) {
+				expect(generated).toEqual([alter]);
+			} else {
+				expect(generated).toEqual([
+					`DROP INDEX "${EMBEDDING_INDEX}";`,
+					alter,
+					`CREATE INDEX "${EMBEDDING_INDEX}" ON "mnemocyte_memories" USING hnsw ("embedding" halfvec_cosine_ops);`,
+				]);
+			}
+			// The guide deletes the index statements and keeps the ALTER.
+			const kept = generated.filter(
+				(statement) => !statement.includes("INDEX"),
+			);
+			expect(kept).toEqual([alter]);
+			for (const statement of kept) {
+				await kit.exec(statement);
+			}
+			// No table rewrite and no index build: the same files on disk.
+			expect(await readFiles(kit)).toEqual(switched);
+
+			const fresh = await createDb();
+			await installWithMigrate(fresh, { dimensions: to });
+			await firstUse(fresh, { dimensions: to });
+			const expected = await readCatalog(fresh, "public");
+			const actual = await readCatalog(kit, "public");
+			// After a swap the embedding column is the table's last column.
+			const unordered = (columns: unknown[]) =>
+				columns.map((column) => JSON.stringify(column)).sort();
+			expect(unordered(actual.columns)).toEqual(unordered(expected.columns));
+			expect(actual.constraints).toEqual(expected.constraints);
+			expect(actual.indexes).toEqual(expected.indexes);
+			expect(actual.meta).toEqual([
+				expect.objectContaining({
+					key: "installation",
+					embedding_model: "model-b",
+					embedding_dimensions: to,
+					vector_type: vectorTypeFor(to),
+				}),
+			]);
+			const results = await next.search({ scope, query: "amber" });
+			expect(results[0]?.content).toBe("amber birch");
+		});
+	}
+
+	// Why the steps say to run reembed first: with memories on the old size
+	// the ALTER fails.
+	test("drizzle-kit's migration for a new size fails before reembed", async () => {
+		const kit = await createDb();
+		const { module } = await installWithDrizzleKit(kit, { dimensions: 1536 });
+		await createMemory({
+			store: kit,
+			embedder: wordEmbedder("model-a", 1536, 7),
+		}).add({
+			scope: { namespace: "drizzle", entityId: "u" },
+			content: "amber birch",
+		});
+		const before = generateDrizzleJson(module);
+		const generated = await generateMigration(
+			before,
+			generateDrizzleJson(
+				(await loadSchema({ dimensions: 3072 })).module,
+				before.id,
+			),
+		);
+		await expect(
+			kit.transaction(async (tx) => {
+				for (const statement of generated) {
+					await tx.exec(statement);
+				}
+			}),
+		).rejects.toThrow("expected 3072 dimensions, not 1536");
+		const catalog = await readCatalog(kit, "public");
+		expect(catalog.indexes).toContainEqual(
+			expect.objectContaining({ name: EMBEDDING_INDEX }),
+		);
+		expect(catalog.columns).toContainEqual(
+			expect.objectContaining({ column: "embedding", type: "vector(1536)" }),
+		);
 	});
 
 	// Why the guide says not to push these tables: drizzle-kit 0.31 reads an

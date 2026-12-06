@@ -182,7 +182,7 @@ The items, in order:
   a switch that keeps the model name at another size, and search before
   and after; the `reembed` bench phase has the
   evidence ([features/postgres.md](./features/postgres.md#re-embedding)).
-- [ ] `fix/reembed-drizzle-size`: a switch to another size on an
+- [x] `fix/reembed-drizzle-size`: a switch to another size on an
   installation drizzle-kit manages. `generate --adapter drizzle` refuses
   to rewrite its file for another size, so such installations can switch
   only to a model of the same size. Check first what `drizzle-kit
@@ -190,6 +190,14 @@ The items, in order:
   that already has it. Choice: let `generate` replace a file of another
   size when asked to (recommended), or a `reembed` flag that prints the
   drizzle-kit steps.
+  Decided (decision 115): `generate` asks and `--yes` answers, and
+  `reembed` prints the steps after such a swap on an installation whose
+  migrations are not recorded.
+  Landed: a contract test runs `reembed` on a drizzle-kit installation
+  (8 to 12, 1536 to 3072) and diffs the files with drizzle-kit's
+  `generateMigration`: its `ALTER` changes nothing after the swap, and
+  the `DROP INDEX` / `CREATE INDEX` it adds across 2,000 dimensions are
+  deleted by hand ([features/postgres.md](./features/postgres.md#re-embedding)).
 - [ ] `feat/extraction-supersede`: extraction may name the memories it
   was shown that a new fact replaces, and Mnemocyte supersedes them with
   `consolidate` in the exact bound scope. Choice: only `extracted:`

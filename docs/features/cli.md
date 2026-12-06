@@ -552,6 +552,10 @@ file's embedder (decision 114):
 5. The run prints a line every 10 batches, one before the index build
    (it names the build on Postgres only; libSQL has no vector index) and
    one before the swap, then the result. `"partial"` returns 1.
+6. After a `"done"` switch to another size on Postgres whose migrations
+   `inspectInstallation` reads as `untracked`, it adds a note for
+   drizzle-kit installations: run `generate --adapter drizzle --yes`,
+   then `drizzle-kit generate`, as for `text-search`'s `untrackedNote`.
 
 `--stop-before-swap` passes `swap: false`. `--cancel` reads the state,
 asks (unless `--yes`), and calls `runCancelReembed`; `--dry-run` with it
@@ -602,7 +606,10 @@ without changing what the bare command means.
   command's own and may be replaced; any other file is kept (exit 2). An
   identical file prints "is up to date". `readDrizzleSchemaShape` reads
   the dimensions and schema back from the file's own lines; a different
-  size or schema, or a file whose embedding line was edited, is exit 2.
+  schema, or a file whose embedding line was edited, is exit 2. A
+  different size is what `reembed` switched (decision 115): `io.confirm`
+  asks unless `--yes`, and no terminal or anything but yes returns 1 with
+  the file kept. `--dry-run` says on standard error that a run would ask.
   A new file is created with `wx` after `mkdir -p` of its folder.
 - **Output.** The steps name the project's runner (`projectRunner` in
   `init.ts`: `pnpm exec`, `yarn`, `bunx` or `npx`, from `package.json`
@@ -611,7 +618,12 @@ without changing what the bare command means.
   and `migrate`, plus `renderDrizzleTextSearchIndexSql` when the file did
   not contain the new `content_tsv` expression: drizzle-kit drops and adds
   the column, which drops its GIN index, and its snapshot still lists the
-  index. `--dry-run` writes the file to stdout and the steps to stderr.
+  index. After a size change they add that the migration goes in only
+  after `reembed`, since its `ALTER` of the embedding column then changes
+  nothing, and, when `vectorTypeFor` differs between the two sizes, to
+  delete the `DROP INDEX` and `CREATE INDEX` of the HNSW index that
+  drizzle-kit adds ([features/postgres.md](./postgres.md#re-embedding)).
+  `--dry-run` writes the file to stdout and the steps to stderr.
 
 ## `--json`
 
@@ -703,10 +715,13 @@ Windows and an immediate exit can cut output short.
   comparing it, and `text-search` with a yes, a no, no terminal, `--yes`,
   `--dry-run` and `--dry-run --json`; a memory file whose store has a
   `schemaName` through `migrate` and `check`, and `assertSchemaFlag`.
-- `test/contract/cli-reembed.test.ts` (libSQL, in process): `reembed`
-  with `--dry-run`, a no and no terminal; `--stop-before-swap`, `check`'s
-  `REEMBED_IN_PROGRESS` note during the switch, the swap on the next run
-  and nothing to do after it; `--cancel` with a switch and without.
+- `test/contract/cli-reembed.test.ts` (libSQL and PGlite, in process):
+  `reembed` with `--dry-run`, a no and no terminal; `--stop-before-swap`,
+  `check`'s `REEMBED_IN_PROGRESS` note during the switch, the swap on the
+  next run and nothing to do after it; `--cancel` with a switch and
+  without. On PGlite, the drizzle-kit note after a swap to another size
+  with `mnemocyte_migrations` dropped, and none for a recorded
+  installation, the same size or `--stop-before-swap`.
 - `test/contract/cli-direct.test.ts` (PGlite, in process):
   `directConnection` for `neon()`, Drizzle over it, a batch-only executor
   and a transactional one; `chooseDirectUrl`; `migrateTarget` and
@@ -720,7 +735,9 @@ Windows and an immediate exit can cut output short.
   `halfvec`, `pgSchema`, a configuration name with a backtick, `${` and a
   backslash evaluated through a stand-in `sql` tag), the setup SQL, and
   the command's writes, replaces, refusals, `--dry-run`, `--out` and the
-  printed runner.
+  printed runner; for a file of another size, the question with a yes, a
+  no and no terminal, `--yes`, `--dry-run`'s note, and the steps with and
+  without a change of vector type.
 - `test/contract/drizzle-schema.test.ts` (PGlite, drizzle-kit 0.31.11's
   `drizzle-kit/api`): each generated schema goes through
   `generateDrizzleJson` and `generateMigration` from an empty snapshot,
@@ -737,7 +754,12 @@ Windows and an immediate exit can cut output short.
   `DROP INDEX` of `0006`'s changelog entry, and keyed `add`s update in
   place; 1.6.0's file (`drizzle-schema-1.6.0.ts.txt`) goes to the current
   one with no statement; `pushSchema` drops and builds the key index again on every run
-  (and sets the `text[]` default again, which changes nothing).
+  (and sets the `text[]` default again, which changes nothing). A
+  `reembed` from 8 to 12 and from 1536 to 3072 dimensions on a drizzle-kit
+  installation, then the replaced file through `generateMigration`: the
+  exact statements, the `ALTER` alone applied with the table's and index's
+  `relfilenode` unchanged, and the catalog equal to a fresh install but
+  for column order; the same migration before the switch fails.
 - `test/package/cli.test.ts`: runs `dist/cli.mjs` as a child process in
   temporary projects whose `node_modules` link to this package. One project
   has a TypeScript memory file on PGlite with a `.js` import, an

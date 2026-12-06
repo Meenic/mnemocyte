@@ -27,6 +27,13 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
   ([the guide](docs/guide/postgres.md#switch-embedding-models)).
 - **`mnemocyte check` reports a switch in progress.** It adds the note
   `REEMBED_IN_PROGRESS` until `reembed` finishes or cancels it.
+- **drizzle-kit installations can switch to a model of another size.**
+  After `reembed`, `mnemocyte generate --adapter drizzle` asks before it
+  replaces its schema file for the new size (`--yes` answers) and prints
+  how to apply the migration `drizzle-kit generate` writes next.
+  `reembed` reminds you when the installation's migrations are not
+  recorded
+  ([the steps](docs/guide/postgres.md#switch-to-another-size-with-drizzle-kit)).
 
 ## [1.8.0] - 2026-12-04
 

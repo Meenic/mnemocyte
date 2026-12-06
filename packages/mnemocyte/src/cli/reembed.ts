@@ -82,6 +82,15 @@ function describeResult(result: ReembedResult): string {
 	}
 }
 
+/**
+ * After a switch to another size on an installation whose migrations are
+ * not recorded (`psql` or drizzle-kit): drizzle-kit's schema file still has
+ * the old size, and `generate` asks before it replaces it.
+ */
+function untrackedNote(from: number): string {
+	return `The migrations of this installation are not recorded. If drizzle-kit manages these tables, its schema file is still for ${from} dimensions: run mnemocyte generate --adapter drizzle --yes, then drizzle-kit generate, and follow the steps generate prints before drizzle-kit migrate.\n`;
+}
+
 async function cancel(
 	target: CliTarget & { readonly kind: "memory" | "direct" },
 	args: CliArgs,
@@ -193,6 +202,14 @@ export async function reembedTarget(
 		onProgress: progressWriter(io, target.store.backend),
 	});
 	io.write(describeResult(result));
+	if (
+		result.status === "done" &&
+		result.from.dimensions !== result.to.dimensions &&
+		target.store.backend === "postgres" &&
+		(await target.store.inspectInstallation())?.migrations.state === "untracked"
+	) {
+		io.write(untrackedNote(result.from.dimensions));
+	}
 	if (
 		target.kind === "direct" &&
 		!(await confirmSameInstallation(target, io, "Re-embedded"))

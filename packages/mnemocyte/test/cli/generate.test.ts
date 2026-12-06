@@ -316,23 +316,97 @@ describe("generate --adapter drizzle", () => {
 		expect(io.stderr()).not.toContain("Could not read");
 	});
 
-	test.each([
-		[
-			["--dimensions", "4"],
-			"mnemocyte-schema.ts is for 3 dimensions, not 4. An installation keeps its embedding size",
-		],
-		[
-			["--dimensions", "3", "--schema", "memory"],
-			"mnemocyte-schema.ts puts the tables in search_path, not schema memory",
-		],
-	])("will not change the size or the schema: %j", async (flags, message) => {
-		const args = ["generate", "--adapter", "drizzle"];
-		await main([...args, "--dimensions", "3"], createTestIo(cwd), "1");
+	test("will not change the schema", async () => {
+		const args = ["generate", "--adapter", "drizzle", "--dimensions", "3"];
+		await main(args, createTestIo(cwd), "1");
 		const before = await readFile(file(), "utf8");
 		const io = createTestIo(cwd);
-		expect(await main([...args, ...flags], io, "1")).toBe(2);
-		expect(io.stderr()).toContain(message);
+		expect(await main([...args, "--schema", "memory", "--yes"], io, "1")).toBe(
+			2,
+		);
+		expect(io.stderr()).toContain(
+			"mnemocyte-schema.ts puts the tables in search_path, not schema memory",
+		);
 		expect(await readFile(file(), "utf8")).toBe(before);
+	});
+
+	describe("for another size", () => {
+		const args = ["generate", "--adapter", "drizzle"];
+		let before: string;
+
+		beforeEach(async () => {
+			await main([...args, "--dimensions", "1536"], createTestIo(cwd), "1");
+			before = await readFile(file(), "utf8");
+		});
+
+		test("asks, and keeps the file on no or without a terminal", async () => {
+			const declined = createTestIo(cwd, false);
+			expect(await main([...args, "--dimensions", "1024"], declined, "1")).toBe(
+				1,
+			);
+			expect(declined.questions).toEqual([
+				"mnemocyte-schema.ts is for 1536 dimensions, not 1024. Replace it only after mnemocyte reembed has switched the database to 1024 dimensions: drizzle-kit generate then writes a migration that alters the embedding column. Replace it? [y/N] ",
+			]);
+			expect(declined.stderr()).toBe("Nothing changed.\n");
+
+			const noTerminal = createTestIo(cwd);
+			expect(
+				await main([...args, "--dimensions", "1024"], noTerminal, "1"),
+			).toBe(1);
+			expect(noTerminal.stderr()).toBe(
+				"Nothing changed: there is no terminal to ask on. Pass --yes to replace it.\n",
+			);
+			expect(await readFile(file(), "utf8")).toBe(before);
+		});
+
+		test("a yes replaces it; the steps say to apply after reembed", async () => {
+			const io = createTestIo(cwd, true);
+			expect(await main([...args, "--dimensions", "1024"], io, "1")).toBe(0);
+			expect(io.questions).toHaveLength(1);
+			expect(await readFile(file(), "utf8")).toBe(
+				renderDrizzleSchema({ dimensions: 1024, version: "1" }),
+			);
+			expect(io.stdout()).toBe(
+				`Updated mnemocyte-schema.ts (1024 dimensions, text search configuration english).\n\n${drizzleUpdateSteps({ textSearchChanged: false, run: "npx", resized: { from: 1536, to: 1024 } })}`,
+			);
+			expect(io.stdout()).toContain(
+				"Apply the new migration only after mnemocyte\nreembed has switched the database to 1024 dimensions",
+			);
+			// Same vector type: no index statements to delete.
+			expect(io.stdout()).not.toContain("DROP INDEX");
+		});
+
+		test("--yes replaces it without asking; halfvec names the index statements", async () => {
+			const io = createTestIo(cwd);
+			expect(
+				await main([...args, "--dimensions", "3072", "--yes"], io, "1"),
+			).toBe(0);
+			expect(io.questions).toEqual([]);
+			expect(await readFile(file(), "utf8")).toBe(
+				renderDrizzleSchema({ dimensions: 3072, version: "1" }),
+			);
+			expect(io.stdout()).toContain(
+				"The column becomes halfvec, so drizzle-kit also drops\nmnemocyte_memories_embedding_hnsw_idx and creates it again",
+			);
+			expect(io.stdout()).toContain(
+				"Delete that DROP INDEX and CREATE INDEX\nfrom the migration before you apply it; keep the ALTER TABLE.",
+			);
+		});
+
+		test("--dry-run says a run would ask, and writes nothing", async () => {
+			const io = createTestIo(cwd);
+			expect(
+				await main([...args, "--dimensions", "3072", "--dry-run"], io, "1"),
+			).toBe(0);
+			expect(io.stdout()).toBe(
+				renderDrizzleSchema({ dimensions: 3072, version: "1" }),
+			);
+			expect(io.stderr()).toContain(
+				"mnemocyte-schema.ts is for 1536 dimensions, not 3072. A run asks before it replaces it; replace it only after mnemocyte reembed has switched the database to 3072 dimensions.",
+			);
+			expect(io.questions).toEqual([]);
+			expect(await readFile(file(), "utf8")).toBe(before);
+		});
 	});
 
 	test("keeps its own file when the embedding line was edited", async () => {

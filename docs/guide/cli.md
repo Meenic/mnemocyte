@@ -482,7 +482,7 @@ first, so the tables land there. How to apply the file is in the
 ## `generate`
 
 ```bash
-pnpm exec mnemocyte generate --adapter drizzle [--out <file>] [--dry-run] [--dimensions <n>] [--text-search-config <name>] [--schema <name>]
+pnpm exec mnemocyte generate --adapter drizzle [--out <file>] [--yes] [--dry-run] [--dimensions <n>] [--text-search-config <name>] [--schema <name>]
 ```
 
 Writes the tables as a Drizzle schema, so drizzle-kit can create and
@@ -504,8 +504,13 @@ Next, with drizzle-kit:
   folders are created.
 - **Running it again** replaces the file only when `generate` wrote it,
   and says so when nothing changed. Any other file at that path is left as
-  is and the command exits 2. So is a file whose embedding size or schema
-  differs from the new one, because an installation keeps both.
+  is and the command exits 2. So is a file for another schema, because
+  `generate` does not move an installation.
+- **A new embedding size** comes after [`reembed`](#reembed) has switched
+  the database. `generate` asks before it replaces a file of another size
+  and prints what to do with drizzle-kit's migration; `--yes` (`-y`)
+  answers yes. Without it and without a terminal to ask on, it changes
+  nothing and exits 1.
 - **`--text-search-config <name>`** is `english` for a new file. When you
   run `generate` again, the file's own language stays unless you pass the
   flag, since changing it makes drizzle-kit rewrite the table. If the
@@ -591,6 +596,11 @@ Switched to "text-embedding-3-large" (3072 dimensions); re-embedded 12000 memori
   arriving; run it again.
 - It needs a memory file: without one there is no embedder. Every
   migration must be applied first.
+- If drizzle-kit manages the tables, a switch to another size leaves its
+  schema file behind. After the swap, on an installation whose migrations
+  Mnemocyte does not record, `reembed` says to run `generate --adapter
+  drizzle --yes`; the steps are in
+  [switch to another size with drizzle-kit](./postgres.md#switch-to-another-size-with-drizzle-kit).
 
 ## JSON output
 

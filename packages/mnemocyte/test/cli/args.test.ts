@@ -226,10 +226,6 @@ describe("parseCliArgs", () => {
 			["generate", "--adapter", "drizzle", "--json"],
 			"--json applies to check, migrate and text-search, not to generate.",
 		],
-		[
-			["generate", "--adapter", "drizzle", "--yes"],
-			"--yes applies to migrate, text-search and reembed, not to generate.",
-		],
 		[["generate", "--adapter", "drizzle", "--out="], "--out needs a path."],
 		[["generate", "drizzle"], 'Unexpected argument "drizzle"'],
 	])("rejects generate arguments %j", (argv, message) => {
@@ -254,7 +250,7 @@ describe("parseCliArgs", () => {
 		[["migrate", "--force"], "Unknown option '--force'."],
 		[
 			["check", "--yes"],
-			"--yes applies to migrate, text-search and reembed, not to check.",
+			"--yes applies to migrate, generate, text-search and reembed, not to check.",
 		],
 		[
 			["sql", "--dry-run"],
@@ -262,7 +258,7 @@ describe("parseCliArgs", () => {
 		],
 		[
 			["init", "--yes"],
-			"--yes applies to migrate, text-search and reembed, not to init.",
+			"--yes applies to migrate, generate, text-search and reembed, not to init.",
 		],
 		[["init", "--config", "m.ts"], "--config does not apply to init."],
 		[["init", "--env-file", ".env.x"], "--env-file does not apply to init."],

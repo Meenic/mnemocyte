@@ -582,10 +582,10 @@ From then on, drizzle-kit manages these tables:
   set up before 1.6 may also keep a key index that is not in the schema
   file ([1.6 → 1.7](./upgrading.md#16--17)), which push would drop.
 - **After a Mnemocyte upgrade,** run `generate` again. You don't need to
-  repeat any flag: it keeps the embedding size, schema and keyword search
-  language of the file it wrote. It replaces its own file, never one it
-  did not write. Then run `drizzle-kit generate`, read the migration, and
-  `drizzle-kit migrate`. When nothing changed, `generate` says the file is
+  repeat any flag: it keeps the schema and keyword search language of the
+  file it wrote, and asks before it changes the embedding size. It
+  replaces its own file, never one it did not write. Then run
+  `drizzle-kit generate`, read the migration, and `drizzle-kit migrate`. When nothing changed, `generate` says the file is
   up to date. A release that adds a migration lists it under "Schema" in
   the [changelog](../../CHANGELOG.md): what `drizzle-kit generate` should
   write, whether it rewrites a table or drops a column, and what to
@@ -599,9 +599,12 @@ From then on, drizzle-kit manages these tables:
   back, which drops its index too, so `generate` prints a `CREATE INDEX`
   and an `ANALYZE` to add to the end of that migration before you apply it.
   The rewrite takes as long as described there.
-- **The embedding size and the schema stay.** `generate` refuses to
-  change either in an existing file, as `migrate` does for an
-  installation; `--out` writes a file for a new installation instead.
+- **To switch to an embedding model of another size,** run `mnemocyte
+  reembed` first, then `generate`
+  ([the steps](#switch-to-another-size-with-drizzle-kit)). `generate`
+  asks before it replaces a file of another size.
+- **The schema stays.** `generate` refuses to change it in an existing
+  file; `--out` writes a file for a new installation instead.
 
 ## Upgrade an existing installation
 
@@ -773,10 +776,36 @@ Two things to know:
   where a fresh install has it after `confidence`. Nothing in Mnemocyte depends on the
   order.
 - If drizzle-kit manages the tables, don't run `drizzle-kit push` during a
-  switch: the new column is not in its schema file. Switch only to a model of the same size for now:
-  after a switch to another size the schema file keeps the old size, and
-  `mnemocyte generate --adapter drizzle` refuses to rewrite it for another
-  one.
+  switch: the new column is not in its schema file.
+
+### Switch to another size with drizzle-kit
+
+A switch to a model of the same size changes nothing in drizzle-kit's
+schema file. For another size, `reembed` changes the column, and the
+schema file follows it afterwards:
+
+1. `pnpm exec mnemocyte reembed` until it says it switched.
+2. `pnpm exec mnemocyte generate --adapter drizzle` with the memory file
+   on the new model. It asks before it replaces the file for the new size;
+   `--yes` answers for CI.
+3. `pnpm exec drizzle-kit generate`. The new migration has an `ALTER
+   TABLE … ALTER COLUMN "embedding" SET DATA TYPE` to the size `reembed`
+   already set, so it only takes a brief lock: no table rewrite, no index
+   build.
+4. When the column changes between `vector` and `halfvec` (across 2,000
+   dimensions), the migration also drops
+   `mnemocyte_memories_embedding_hnsw_idx` and creates it again. Delete
+   that `DROP INDEX` and `CREATE INDEX` and keep the `ALTER TABLE`:
+   `reembed` already built the index without blocking writes, and
+   drizzle-kit's plain `CREATE INDEX` would block them for the whole
+   build (minutes on a large table).
+5. `pnpm exec drizzle-kit migrate`.
+
+Keep this order: run before `reembed`, the `ALTER TABLE` fails while
+memories are stored at the old size. `drizzle-kit migrate` then applies
+nothing from that run, but drizzle-orm's `migrate()` for `neon-http`,
+called from your code, runs each statement on its own, so a `DROP INDEX`
+before the `ALTER` stays applied until `reembed` swaps in a new index.
 
 ## Keyword search language
 

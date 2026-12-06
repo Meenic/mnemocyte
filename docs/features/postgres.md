@@ -881,6 +881,36 @@ the same pending read and write go straight to `embedding`, which repairs
 memories a stale process wrote after a swap, and mixed models when the
 installation records one.
 
+On an installation drizzle-kit manages, the switch changes the column
+under drizzle-kit's schema file. For another size, `generate --adapter
+drizzle` then replaces that file after a question (`--yes`), and the
+`reembed` command, after a swap that changed the size on Postgres, says
+so when `inspectInstallation` reads the migrations as `untracked` (a
+`psql` installation reads the same, so the note starts with "if").
+`test/contract/drizzle-schema.test.ts` diffs the two files with
+drizzle-kit 0.31's `generateMigration` after a switch on PGlite:
+
+- From 8 to 12 dimensions it writes one `ALTER TABLE … ALTER COLUMN
+  "embedding" SET DATA TYPE vector(12)`. On the switched column the table
+  and the HNSW index keep their `relfilenode`: no rewrite and no index
+  build. Postgres's `ALTER TABLE` page gives the rule: no rewrite when the
+  old type is binary coercible to the new one, and no index rebuild when
+  the system can verify the new index is equivalent.
+- From 1,536 to 3,072 it writes the same `ALTER` (to `halfvec(3072)`)
+  between a `DROP INDEX` and a plain `CREATE INDEX … halfvec_cosine_ops`,
+  because the operator class in its snapshot changed. Applied as written,
+  they drop the index `reembed` built concurrently and build it again
+  without `CONCURRENTLY`, which locks out writes until the build ends.
+  `generate`'s steps say to delete both and keep the `ALTER`, and the test
+  applies only the `ALTER`.
+- Before the switch, with memories stored at 1,536, the `ALTER` fails
+  with `expected 3072 dimensions, not 1536`. Read from the 0.31.11 and
+  drizzle-orm 0.45.4 sources, not tested: `drizzle-kit migrate` runs
+  through the postgres-js, node-postgres, neon-serverless, PGlite or
+  Vercel migrator, which apply all pending migrations in one transaction,
+  so nothing stays applied. drizzle-orm's `neon-http` `migrate()` runs
+  each statement on its own, so the `DROP INDEX` before the `ALTER` stays.
+
 No statement returns `embedding` (memory reads return the
 `vectorDistance` they compute), so a type change does not trip
 postgres.js's cached statements with "cached plan must not change result
@@ -1384,6 +1414,8 @@ contributor meets in this backend.
 - `psql -f` without `-v ON_ERROR_STOP=1 --single-transaction` keeps going
   after an error and can leave a partial schema; `migrate()` then refuses to
   adopt it. The guide shows the flags.
-- A switch of embedding model (`reembed`) on an installation drizzle-kit
-  manages works only for a model of the same size: `generate --adapter
-  drizzle` refuses to rewrite its file for another size.
+- After a switch to another size on an installation drizzle-kit manages,
+  the migration `drizzle-kit generate` writes from the new schema file
+  drops and plainly rebuilds the HNSW index when the vector type changes.
+  The user deletes those two statements by hand; `generate` prints the
+  step (see [Re-embedding](#re-embedding)).

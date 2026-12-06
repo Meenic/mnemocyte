@@ -1,5 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
+import { vectorTypeFor } from "../db/migrations/runner.js";
+import { EMBEDDING_INDEX } from "../db/queries/reembed.js";
 import { DEFAULT_TEXT_SEARCH_CONFIG } from "../db/text-search.js";
 import type { CliArgs } from "./args.js";
 import {
@@ -53,17 +55,37 @@ and do not use drizzle-kit push, which rebuilds the key index on every run.
 /**
  * The steps after `generate` replaced its file. A new text search
  * configuration needs the `content_tsv` index added to drizzle-kit's
- * migration, because drizzle-kit drops the column with its index.
+ * migration, because drizzle-kit drops the column with its index. After a
+ * new size, the migration goes in after `mnemocyte reembed`, without the
+ * HNSW index drop and build drizzle-kit adds when the vector type changes.
  */
 export function drizzleUpdateSteps(input: {
 	readonly textSearchChanged: boolean;
 	readonly schema?: string | null;
 	readonly run: string;
+	/** The sizes before and after, when the file's size changed. */
+	readonly resized?: { readonly from: number; readonly to: number };
 }): string {
-	const { run } = input;
-	const steps = `Next: ${run} drizzle-kit generate, read the new migration, then
+	const { run, resized } = input;
+	let steps = `Next: ${run} drizzle-kit generate, read the new migration, then
 ${run} drizzle-kit migrate.
 `;
+	if (resized !== undefined) {
+		const type = vectorTypeFor(resized.to);
+		steps += `
+The embedding size changed. Apply the new migration only after mnemocyte
+reembed has switched the database to ${resized.to} dimensions: its ALTER of the
+embedding column then changes nothing, and while memories are still on
+${resized.from} dimensions it fails.
+`;
+		if (type !== vectorTypeFor(resized.from)) {
+			steps += `The column becomes ${type}, so drizzle-kit also drops
+${EMBEDDING_INDEX} and creates it again, which reembed
+already did without blocking writes. Delete that DROP INDEX and CREATE INDEX
+from the migration before you apply it; keep the ALTER TABLE.
+`;
+		}
+	}
 	if (!input.textSearchChanged) {
 		return steps;
 	}
@@ -82,20 +104,19 @@ function configPath(cwd: string, path: string): string {
 }
 
 /**
- * Throw unless the file at `out` is for the same dimensions and schema.
- * drizzle-kit would turn a new size into an `ALTER` of the embedding
- * column and a new schema into moved or new tables, while the
- * installation row keeps the old size; `migrate` refuses both for the same
- * reason.
+ * Throw unless the file at `out` is one `generate` wrote for the same
+ * schema: drizzle-kit would turn a new schema into moved or new tables. A
+ * new size is the caller's to confirm.
  *
  * @returns What the file was made for, so the caller can keep its text
- * search configuration.
- * @throws {CliError} With exit code 2 when either differs.
+ * search configuration and compare its size.
+ * @throws {CliError} With exit code 2 when the file was edited or the
+ * schema differs.
  */
-function assertSameInstallation(
+function assertSameSchema(
 	out: string,
 	existing: string,
-	wanted: Omit<DrizzleSchemaShape, "textSearchConfig">,
+	wanted: Pick<DrizzleSchemaShape, "schema">,
 ): DrizzleSchemaShape {
 	const found = readDrizzleSchemaShape(existing);
 	if (found === null) {
@@ -106,12 +127,6 @@ function assertSameInstallation(
 	}
 	const where = (schema: string | null) =>
 		schema === null ? "search_path" : `schema ${schema}`;
-	if (found.dimensions !== wanted.dimensions) {
-		throw new CliError(
-			`${out} is for ${found.dimensions} dimensions, not ${wanted.dimensions}. An installation keeps its embedding size, so it was left as is. Use an embedder with ${found.dimensions} dimensions, or pass --out <file> for a new installation in another database or schema.`,
-			EXIT_USAGE,
-		);
-	}
 	if (found.schema !== wanted.schema) {
 		throw new CliError(
 			`${out} puts the tables in ${where(found.schema)}, not ${where(wanted.schema)}, so it was left as is. generate does not move an installation; see the Postgres guide on moving one.`,
@@ -142,7 +157,9 @@ async function readExisting(path: string): Promise<string | null> {
  * schema follows a new Mnemocyte release or text search configuration. Any
  * other file at the path is left alone (exit 2). A new file is created
  * with `wx` (`O_CREAT | O_EXCL`), so one that appears after the check is
- * kept too.
+ * kept too. A file of another schema is kept (exit 2); one of another size
+ * is replaced after a question, which `--yes` answers, since the size
+ * changes with `mnemocyte reembed`. Without a terminal or a yes it exits 1.
  *
  * The text search configuration is `--text-search-config`, else the one the
  * existing file has, else `english` for a new file. Without the flag the
@@ -176,20 +193,28 @@ export async function generateCommand(
 
 	if (args.dryRun) {
 		// Nothing is written, so a file that cannot be read is no reason to fail.
+		const existing = await readExisting(path).catch(() => null);
+		const shape = existing?.startsWith(DRIZZLE_SCHEMA_HEADER)
+			? readDrizzleSchemaShape(existing)
+			: null;
 		let kept: string | null = null;
 		let unreadable = false;
-		if (args.textSearchConfig === undefined) {
-			const existing = await readExisting(path).catch(() => null);
-			if (existing?.startsWith(DRIZZLE_SCHEMA_HEADER)) {
-				kept = readDrizzleSchemaShape(existing)?.textSearchConfig ?? null;
-				unreadable = kept === null;
-			}
+		if (
+			args.textSearchConfig === undefined &&
+			existing?.startsWith(DRIZZLE_SCHEMA_HEADER)
+		) {
+			kept = shape?.textSearchConfig ?? null;
+			unreadable = kept === null;
 		}
 		io.write(
 			render(args.textSearchConfig ?? kept ?? DEFAULT_TEXT_SEARCH_CONFIG),
 		);
+		const resized =
+			shape !== null && shape.dimensions !== dimensions
+				? `\n${out} is for ${shape.dimensions} dimensions, not ${dimensions}. A run asks before it replaces it; replace it only after mnemocyte reembed has switched the database to ${dimensions} dimensions.\n`
+				: "";
 		io.error(
-			`${unreadable ? `\nCould not read the text search configuration from ${out}, so this shows ${DEFAULT_TEXT_SEARCH_CONFIG}.\n` : ""}\n${firstSteps}`,
+			`${unreadable ? `\nCould not read the text search configuration from ${out}, so this shows ${DEFAULT_TEXT_SEARCH_CONFIG}.\n` : ""}${resized}\n${firstSteps}`,
 		);
 		return 0;
 	}
@@ -204,10 +229,7 @@ export async function generateCommand(
 	const found =
 		existing === null
 			? null
-			: assertSameInstallation(out, existing, {
-					dimensions,
-					schema: schema ?? null,
-				});
+			: assertSameSchema(out, existing, { schema: schema ?? null });
 	const textSearchConfig =
 		args.textSearchConfig ??
 		(existing === null
@@ -241,12 +263,31 @@ export async function generateCommand(
 		io.write(`Wrote ${out} (${what}).\n\n${firstSteps}`);
 		return 0;
 	}
+	const from = found?.dimensions ?? dimensions;
+	if (from !== dimensions && !args.yes) {
+		const answer = await io.confirm(
+			`${out} is for ${from} dimensions, not ${dimensions}. Replace it only after mnemocyte reembed has switched the database to ${dimensions} dimensions: drizzle-kit generate then writes a migration that alters the embedding column. Replace it? [y/N] `,
+		);
+		if (answer !== true) {
+			io.error(
+				answer === undefined
+					? "Nothing changed: there is no terminal to ask on. Pass --yes to replace it.\n"
+					: "Nothing changed.\n",
+			);
+			return 1;
+		}
+	}
 	await writeFile(path, source);
 	const textSearchChanged = !existing.includes(
 		drizzleContentTsvSource(textSearchConfig),
 	);
 	io.write(
-		`Updated ${out} (${what}).\n\n${drizzleUpdateSteps({ textSearchChanged, schema: schema ?? null, run })}`,
+		`Updated ${out} (${what}).\n\n${drizzleUpdateSteps({
+			textSearchChanged,
+			schema: schema ?? null,
+			run,
+			...(from === dimensions ? {} : { resized: { from, to: dimensions } }),
+		})}`,
 	);
 	return 0;
 }

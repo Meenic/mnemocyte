@@ -944,6 +944,11 @@ Dated 2026-10-26 unless noted.
       lists it. `generate` notices the changed expression and prints the
       `CREATE INDEX` and `ANALYZE` to append to that migration; a test
       applies both and compares the catalog with a fresh install.
+
+    (2026-12-07) A file of another size is no longer refused. Since
+    `mnemocyte reembed` changes an installation's size (decision 114),
+    `generate` replaces it after a question that `--yes` answers
+    (decision 115). Another schema is still refused.
 53. **Repository layout** (2026-11-20, landed): the maintainer chose, with
     `chore/repo-tidy`. The last two points landed there, the rest with
     `chore/workspace-layout` (2026-11-21), which kept `docs/`,
@@ -2629,6 +2634,8 @@ Dated 2026-10-26 unless noted.
     - `generate --adapter drizzle` refuses to rewrite its file for
       another size, so drizzle-kit installations can switch only to a
       model of the same size until `fix/reembed-drizzle-size`.
+      (2026-12-07) That item landed before the release; see
+      decision 115.
     - The swap's `LOCK TABLE` runs inside its `DO` block: as a statement
       of its own, Postgres 17 rejected it with `25P01` in the implicit
       transaction of postgres.js's pipelined batch, while 18 accepted it.
@@ -2637,3 +2644,36 @@ Dated 2026-10-26 unless noted.
       FULL`, which would lock the table for minutes; the guide tells the
       user how to reclaim the space. The bench numbers are in
       [features/postgres.md](./features/postgres.md#re-embedding).
+115. **drizzle-kit follows a switch to another size** (2026-12-07, landed
+    with `fix/reembed-drizzle-size`): the maintainer took the
+    recommendations:
+    - **`generate` asks before it replaces a file of another size, and
+      `--yes` answers,** as `migrate`, `text-search` and `reembed` do.
+      Without a terminal or a yes it exits 1 and keeps the file. It still
+      never reads a database (decision 52), so it cannot tell whether
+      `reembed` ran: the question and the printed steps say to run it
+      first. Doing it automatically when the database already has the
+      new size would have needed a connection, and the file would then
+      depend on the database it reached. Another schema is still
+      refused.
+    - **`reembed` prints the drizzle-kit steps** after a switch that
+      changed the size on Postgres when the migrations are not recorded,
+      as `text-search` does after a change of language. A `psql`
+      installation reads the same, so the note starts with "if
+      drizzle-kit manages these tables".
+
+    Found first, with drizzle-kit 0.31.11's `generateMigration` after a
+    switch on PGlite (Postgres 18)
+    ([features/postgres.md](./features/postgres.md#re-embedding)):
+    - drizzle-kit diffs the schema file against its last snapshot, so its
+      migration always has an `ALTER COLUMN "embedding" SET DATA TYPE` to
+      the new size. After the swap the type and modifier match, and
+      Postgres neither rewrites the table nor rebuilds the HNSW index
+      (their `relfilenode`s stay).
+    - Across 2,000 dimensions the operator class in the snapshot changes
+      too, so drizzle-kit adds a `DROP INDEX` and a plain `CREATE INDEX`
+      around the `ALTER`. They would replace the index `reembed` built
+      concurrently with one built while writes wait, so `generate`'s
+      steps say to delete them.
+    - Applied before the switch, with memories stored, the `ALTER` fails
+      (`expected 3072 dimensions, not 1536`).

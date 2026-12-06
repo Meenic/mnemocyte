@@ -25,9 +25,12 @@ them.
   (`reembed` exits 1; run it again). On Postgres the old embeddings stay
   on disk after the swap until the table is rewritten (`VACUUM FULL`,
   which locks it): a 1.1 GB table became 2.2 GB in a test. On installations drizzle-kit
-  manages, switch only to a model of the same size: `generate --adapter
-  drizzle` cannot rewrite its file for another size yet. The in-memory
-  backend and custom stores cannot switch.
+  manages, a switch across 2,000 dimensions (between `vector` and
+  `halfvec`) needs a hand edit: the migration `drizzle-kit generate`
+  writes afterwards drops and rebuilds the vector index, and you delete
+  those two statements before you apply it
+  ([postgres.md](./postgres.md#switch-to-another-size-with-drizzle-kit)).
+  The in-memory backend and custom stores cannot switch.
 - **At most 4,000 dimensions on Postgres.** Above 2,000 the schema stores
   embeddings as `halfvec` (16-bit floats), because pgvector's HNSW index on
   `vector` stops at 2,000; `halfvec` indexes stop at 4,000, and `migrate` and

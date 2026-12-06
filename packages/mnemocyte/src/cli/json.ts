@@ -26,7 +26,8 @@ export type CheckProblemCode =
 export type CheckNoteCode =
 	| "SCHEMA_UNTRACKED"
 	| "INSTALLATION_ROW_MISSING"
-	| "MODEL_NOT_RECORDED";
+	| "MODEL_NOT_RECORDED"
+	| "REEMBED_IN_PROGRESS";
 
 /** One problem or note: a code to branch on and a message for people. */
 export interface CheckFinding<Code extends string> {

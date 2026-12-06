@@ -191,6 +191,8 @@ export type MnemocyteOperation =
 	| "pruneAuditLog"
 	| "consolidate"
 	| "stats"
+	| "reembed"
+	| "cancelReembed"
 	| "trackAccess";
 
 /**
@@ -1953,6 +1955,148 @@ export interface ExperimentalMemoryClient<
 	contextWithMemories(
 		input: ContextWithMemoriesInput<DefaultNamespace>,
 	): Promise<ContextWithMemoriesResult>;
+	/**
+	 * Switch the installation to this client's embedding model, of the same
+	 * size or another (Postgres and libSQL). Memories are re-embedded in
+	 * batches outside any transaction into a second column, while search
+	 * keeps using the old one; then the new column gets its index and
+	 * replaces the old one. A run that stops (an error, `signal`,
+	 * `maxBatches`) resumes where it left off when called again. Writes that
+	 * arrive during the switch, from processes still on the old model, are
+	 * re-embedded before the swap.
+	 *
+	 * Create the client with the new embedder. Until the switch completes,
+	 * the installation keeps its old model: this client's other methods
+	 * throw `"CONFIG"` (`"MODEL_MISMATCH"`, or `"DIMENSIONS_MISMATCH"` for
+	 * another size), and the app keeps running on the old one. When the
+	 * installation already uses this model and size, it re-embeds only the
+	 * memories still on another one.
+	 *
+	 * @example
+	 * ```ts
+	 * // `embedder` is the new model's.
+	 * const next = createMemory({ store, embedder });
+	 * const result = await next.experimental.reembed({ allNamespaces: true });
+	 * console.log(result.status, result.reembedded);
+	 * ```
+	 *
+	 * @throws {MnemocyteError} `"CONFIG"` with reason `"REEMBED_IN_PROGRESS"`
+	 * when a switch to another model is in progress, or `"INVALID_OPTION"`
+	 * for a backend that cannot switch (in-memory, custom stores);
+	 * `"MIGRATION"` with reason `"INSTALLATION_INVALID"` when memories exist
+	 * but the installation records no model.
+	 */
+	reembed(input: ReembedInput): Promise<ReembedResult>;
+	/**
+	 * Cancel the switch in progress: drop the new column and put the
+	 * memories back on the installation's model. The installation's own
+	 * embeddings were never changed.
+	 *
+	 * @example
+	 * ```ts
+	 * await memory.experimental.cancelReembed({ allNamespaces: true });
+	 * ```
+	 */
+	cancelReembed(input: CancelReembedInput): Promise<CancelReembedResult>;
+}
+
+/**
+ * Input for {@link ExperimentalMemoryClient.reembed}.
+ *
+ * @experimental May change or be removed in a minor release.
+ */
+export interface ReembedInput {
+	/** Required: a switch changes every memory of the installation. */
+	allNamespaces: true;
+	/**
+	 * Memories read, embedded and written per batch, 1–1,000. The embedder
+	 * still gets at most its `maxBatch` texts per call.
+	 * @defaultValue 100
+	 */
+	batchSize?: number | undefined;
+	/**
+	 * Stop after this many batches with `status: "partial"`, for a run with
+	 * a time limit (a scheduled function). The next call continues.
+	 */
+	maxBatches?: number | undefined;
+	/**
+	 * Build the new index and swap the column in once every memory is
+	 * re-embedded. `false` stops with `status: "ready"`, so the swap can run
+	 * with the deploy.
+	 * @defaultValue true
+	 */
+	swap?: boolean | undefined;
+	/**
+	 * Count the memories to re-embed and their characters, and change
+	 * nothing.
+	 */
+	dryRun?: boolean | undefined;
+	/** Called after each batch, and before the index build and the swap. */
+	onProgress?: ((progress: ReembedProgress) => void) | undefined;
+	/** Stops the run before its next statement or embedder call. */
+	signal?: AbortSignal | undefined;
+}
+
+/**
+ * Passed to {@link ReembedInput.onProgress}.
+ *
+ * @experimental May change or be removed in a minor release.
+ */
+export interface ReembedProgress {
+	/** What the run does next, or did: a batch, the index, the swap. */
+	phase: "embedding" | "indexing" | "swapping";
+	/** Memories this call has re-embedded so far. */
+	reembedded: number;
+}
+
+/**
+ * Result of {@link ExperimentalMemoryClient.reembed}.
+ *
+ * @experimental May change or be removed in a minor release.
+ */
+export interface ReembedResult {
+	/**
+	 * - `"done"`: the installation uses the new model and every memory is
+	 *   on it.
+	 * - `"ready"`: every memory is re-embedded; a call with `swap` swaps.
+	 * - `"partial"`: memories remain; call again to continue.
+	 * - `"planned"`: a dry run; nothing changed.
+	 */
+	status: "done" | "ready" | "partial" | "planned";
+	/** The installation's model and size when the call started. */
+	from: { model: string | null; dimensions: number };
+	/** The embedder's model and size. */
+	to: { model: string; dimensions: number };
+	/** Memories this call re-embedded. */
+	reembedded: number;
+	/** Memories still on another model. */
+	remaining: number;
+	/** Dry run only: the characters of the remaining memories' content. */
+	characters?: number;
+}
+
+/**
+ * Input for {@link ExperimentalMemoryClient.cancelReembed}.
+ *
+ * @experimental May change or be removed in a minor release.
+ */
+export interface CancelReembedInput {
+	/** Required: a switch changes every memory of the installation. */
+	allNamespaces: true;
+	/** Stops the call before its next statement. */
+	signal?: AbortSignal | undefined;
+}
+
+/**
+ * Result of {@link ExperimentalMemoryClient.cancelReembed}.
+ *
+ * @experimental May change or be removed in a minor release.
+ */
+export interface CancelReembedResult {
+	/** Whether a switch was in progress and is now cancelled. */
+	cancelled: boolean;
+	/** The model and size it switched to, or null. */
+	target: { model: string; dimensions: number } | null;
 }
 
 /** Input for {@link BoundMemoryClient.add}. */

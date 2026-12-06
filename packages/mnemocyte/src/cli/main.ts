@@ -5,6 +5,7 @@ import { initCommand } from "./init.js";
 import { CliError, type CliIo, errorCauses } from "./io.js";
 import { errorJson, writeJson } from "./json.js";
 import { migrateCommand } from "./migrate.js";
+import { reembedCommand } from "./reembed.js";
 import { sqlCommand } from "./sql.js";
 import { textSearchCommand } from "./text-search.js";
 
@@ -40,6 +41,8 @@ function run(args: CliArgs, io: CliIo, version: string): Promise<number> {
 			return generateCommand(args, io, version);
 		case "text-search":
 			return textSearchCommand(args, io);
+		case "reembed":
+			return reembedCommand(args, io);
 	}
 }
 

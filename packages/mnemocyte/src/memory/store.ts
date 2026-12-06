@@ -115,6 +115,90 @@ export interface StoreTextSearchConfigInput {
 	readonly signal?: AbortSignal;
 }
 
+/** First-party only: a model and size the installation can switch to. */
+export interface StoreReembedTarget {
+	readonly model: string;
+	readonly dimensions: number;
+}
+
+/** First-party only: what {@link StoreReembedding.state} reads. */
+export interface StoreReembedState {
+	/**
+	 * The installation row's model and size. Without the row, the size comes
+	 * from the embedding column and the model is null.
+	 */
+	readonly installed: {
+		readonly model: string | null;
+		readonly dimensions: number;
+	};
+	/** The switch in progress, or null. */
+	readonly target: StoreReembedTarget | null;
+}
+
+/** First-party only: a memory whose embedding is on another model. */
+export interface StoreReembedRow {
+	readonly id: string;
+	readonly content: string;
+}
+
+/**
+ * First-party only: the steps of a switch to another embedding model. The
+ * core runs them in order and calls the embedder between them, so no step
+ * holds a transaction across an embedder call.
+ */
+export interface StoreReembedding {
+	/** The installation's model and the switch in progress. */
+	state(input: StoreOperationOptions): Promise<StoreReembedState>;
+	/**
+	 * Memories with an embedding on another model or size than `target`:
+	 * a switch may keep the model name and change only the size.
+	 */
+	count(
+		input: { readonly target: StoreReembedTarget } & StoreOperationOptions,
+	): Promise<{ readonly memories: number; readonly characters: number }>;
+	/** Add the column for `target` and record the switch. */
+	start(
+		input: {
+			readonly target: StoreReembedTarget;
+			/** The installation as {@link state} read it, for the checks. */
+			readonly installed: StoreReembedState["installed"];
+		} & StoreOperationOptions,
+	): Promise<void>;
+	/** Up to `limit` memories on another model or size than `target`, by id. */
+	pending(
+		input: {
+			readonly target: StoreReembedTarget;
+			readonly afterId?: string;
+			readonly limit: number;
+		} & StoreOperationOptions,
+	): Promise<StoreReembedRow[]>;
+	/**
+	 * Write embeddings of `target`, into the switch's column (`"next"`) or
+	 * the installation's (`"current"`), only where the content is still the
+	 * one embedded. Resolves with the number of memories written.
+	 */
+	write(
+		input: {
+			readonly target: StoreReembedTarget;
+			readonly column: "next" | "current";
+			readonly rows: readonly (StoreReembedRow & {
+				readonly embedding: readonly number[];
+			})[];
+		} & StoreOperationOptions,
+	): Promise<number>;
+	/** Postgres: build the vector index on the switch's column. */
+	prepareSwap(input: StoreOperationOptions): Promise<void>;
+	/**
+	 * Make the switch's column the installation's, unless a memory is still
+	 * on another model. Resolves with whether it did.
+	 */
+	swap(
+		input: { readonly target: StoreReembedTarget } & StoreOperationOptions,
+	): Promise<boolean>;
+	/** Drop the switch's column and labels. Resolves with whether one was. */
+	cancel(input: StoreOperationOptions): Promise<boolean>;
+}
+
 /** Whether the filter has a selector besides its scope. */
 export function hasPruneSelector(filter: ValidatedPruneFilter): boolean {
 	return (
@@ -208,4 +292,10 @@ export interface MemoryStore
 	 * without work.
 	 */
 	ensureEmbeddingCompatibility(input: StoreEmbedderInput): Promise<void>;
+	/**
+	 * Postgres and libSQL: the steps of a switch to another embedding model.
+	 * Left out by the in-memory store, custom stores and stores from older
+	 * copies of the package.
+	 */
+	readonly reembedding?: StoreReembedding;
 }

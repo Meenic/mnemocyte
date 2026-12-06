@@ -12,6 +12,22 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
 
 ## [Unreleased]
 
+### Added
+
+- **`mnemocyte reembed` switches an installation to another embedding
+  model.** Point the embedder in your memory file at the new model, of
+  the same size or another, and run it before you deploy the app with it.
+  It re-embeds every memory in batches into a second column while the app
+  and search keep the old model, builds the new vector index (on Postgres,
+  without blocking writes), then swaps the column in. If it stops, run it again to
+  continue; `--dry-run` counts the memories and characters to embed,
+  `--stop-before-swap` leaves the swap for your deploy and `--cancel`
+  drops a switch. It works on Postgres and libSQL and needs no migration.
+  From code it is `experimental.reembed` and `experimental.cancelReembed`
+  ([the guide](docs/guide/postgres.md#switch-embedding-models)).
+- **`mnemocyte check` reports a switch in progress.** It adds the note
+  `REEMBED_IN_PROGRESS` until `reembed` finishes or cancels it.
+
 ## [1.8.0] - 2026-12-04
 
 The eighth minor release removes what 1.7 kept for databases upgraded

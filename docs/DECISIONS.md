@@ -2572,3 +2572,68 @@ Dated 2026-10-26 unless noted.
       guide's blocks. Moving them to `guide/postgres.md` would have
       turned its short Connect snippets into whole files, and the
       in-memory file has no place in a Postgres guide.
+114. **A switch of embedding model is a second column the command swaps**
+    (2026-12-06, landed with `feat/reembed`): the maintainer took the
+    recommendations:
+    - **A second column, no numbered migration.** `embedding_next` is
+      added, filled and swapped in for `embedding`, which covers a new
+      size too, over copying the rows into a fresh installation (twice
+      the storage, the audit log included, writes during the copy lost
+      unless the app writes to both, and a new `schemaName` or file for
+      the app). The roadmap said "swapped by migrations", but a numbered
+      migration is the same SQL for every installation and runs once,
+      while the column's type depends on the new size and a switch can
+      run again. So the DDL runs when the user asks, as
+      `setTextSearchConfig`'s does (decision 50), and the switch's state
+      is a second `mnemocyte_meta` row (`key = 'reembed'`) that older
+      clients never read. No `### Schema` entry, since nothing changes
+      the schema a release installs.
+    - **Both a command and code:** `mnemocyte reembed` and
+      `experimental.reembed` / `experimental.cancelReembed`, with
+      `allNamespaces: true` since a switch changes every memory, and no
+      bound client version. A root function like `migrate()` would have
+      been stable API from its first release.
+    - **Progress is each memory's `embedding_model` and
+      `embedding_dimensions` labels.** A memory is pending while it has an
+      embedding on another model or size, so a run
+      resumes without a cursor, and a write from a process still on the
+      old model (a new memory, changed content, a keyed upsert) sets the
+      old label again and is re-embedded before the swap, with no
+      trigger. Each batch writes only where `content` is still the text
+      it embedded. The swap checks under its `ACCESS EXCLUSIVE` lock that
+      nothing is pending, and rolls back if something is. The cost: during
+      a switch, `Memory.embeddingModel` of a re-embedded memory names the
+      new model while search uses its old embedding. After the swap, a
+      memory a stale process wrote carries the old label, so the same
+      run repairs it.
+    - **Postgres and libSQL in one PR**, since the loop, the checks and
+      the tests are shared.
+
+    Found while building it:
+    - Pending first compared the model alone. A switch that keeps the
+      model name and changes the size (OpenAI's `text-embedding-3-large`
+      with a `dimensions` option) then found nothing pending, and the swap
+      would have installed an empty column. Pending compares the size
+      too, and a contract test switches `model-a` from 8 to 12 and 2,048
+      dimensions.
+    - The pending read first sorted by `id::text` (`ORDER BY id` took the
+      select list's alias): a sequential scan and a sort of 132,000 rows
+      per batch, 40.8 ms and 9,152 buffers, in the bench. `ORDER BY m.id`
+      walks the primary key.
+    - libSQL does not check a vector's length against `F32_BLOB(n)`: an
+      8-float blob goes into `F32_BLOB(12)`, and `vector_distance_cos`
+      then fails ("vectors must have the same length"). So after a switch
+      to another size, a libSQL process still on the old model breaks
+      search in the scopes it writes to until `reembed` runs again, where
+      Postgres rejects the write.
+    - `generate --adapter drizzle` refuses to rewrite its file for
+      another size, so drizzle-kit installations can switch only to a
+      model of the same size until `fix/reembed-drizzle-size`.
+    - The swap's `LOCK TABLE` runs inside its `DO` block: as a statement
+      of its own, Postgres 17 rejected it with `25P01` in the implicit
+      transaction of postgres.js's pipelined batch, while 18 accepted it.
+    - Postgres's `DROP COLUMN` leaves the old vectors on disk: the bench's
+      1.09 GB table was 2.18 GB after the swap. The switch runs no `VACUUM
+      FULL`, which would lock the table for minutes; the guide tells the
+      user how to reclaim the space. The bench numbers are in
+      [features/postgres.md](./features/postgres.md#re-embedding).

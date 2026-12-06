@@ -9,13 +9,25 @@ them.
 - **One embedding model per Postgres installation.** A second model or
   dimension throws `"CONFIG"`, and mixed history throws `"MIGRATION"` until
   repaired ([postgres.md](./postgres.md#repair-mixed-models)).
-- **Switching embedding models has no supported path.** `migrate` never
-  changes an installation's model or dimensions, and no method re-embeds
-  stored memories. For a model with the same dimensions, re-embed the rows
-  or delete the old model's rows by hand, then record the new model as
-  [repair mixed models](./postgres.md#repair-mixed-models) shows. For
-  other dimensions, install in a fresh database and add the memories
-  again.
+- **Switching embedding models re-embeds every memory.**
+  `mnemocyte reembed` (or `experimental.reembed`) switches Postgres and
+  libSQL installations by embedding every memory again, so it costs what
+  embedding the whole table costs
+  ([postgres.md](./postgres.md#switch-embedding-models)). App
+  processes must be deployed with the new embedder right after the swap.
+  Until they restart, ones on the old model write old embeddings: with a
+  model of the same size, those memories rank poorly until the next
+  `reembed` fixes them; with another size, Postgres rejects the write
+  with `"DB"`, and libSQL stores it, after which searches of that
+  scope throw `"DB"` until the next `reembed`.
+  The swap waits until no memory is left on the old model, so a steady
+  stream of writes from old processes can keep it from finishing
+  (`reembed` exits 1; run it again). On Postgres the old embeddings stay
+  on disk after the swap until the table is rewritten (`VACUUM FULL`,
+  which locks it): a 1.1 GB table became 2.2 GB in a test. On installations drizzle-kit
+  manages, switch only to a model of the same size: `generate --adapter
+  drizzle` cannot rewrite its file for another size yet. The in-memory
+  backend and custom stores cannot switch.
 - **At most 4,000 dimensions on Postgres.** Above 2,000 the schema stores
   embeddings as `halfvec` (16-bit floats), because pgvector's HNSW index on
   `vector` stops at 2,000; `halfvec` indexes stop at 4,000, and `migrate` and

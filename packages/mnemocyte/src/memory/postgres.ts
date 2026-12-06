@@ -4,6 +4,7 @@ import { inspectPostgresInstallation } from "../db/migrations/inspect.js";
 import {
 	planPostgresMigrationSql,
 	runPostgresMigrations,
+	vectorTypeFor,
 } from "../db/migrations/runner.js";
 import { setPostgresTextSearchConfig } from "../db/migrations/text-search.js";
 import { assertPgvectorVersion } from "../db/pgvector.js";
@@ -44,6 +45,20 @@ import {
 	insertInstallationMeta,
 	recordInstallationEmbeddingModel,
 } from "../db/queries/meta.js";
+import {
+	buildNextIndex,
+	cancelReembed,
+	countReembedPending,
+	getReembedMeta,
+	hasEmbeddedMemories,
+	isReembedStartConflict,
+	listReembedPending,
+	NEXT_EMBEDDING_COLUMN,
+	type ReembedMetaRow,
+	startReembed,
+	swapReembed,
+	writeReembedded,
+} from "../db/queries/reembed.js";
 import type { MemoryRow, MetaRow, VectorType } from "../db/rows.js";
 import { postgresTables } from "../db/tables.js";
 import {
@@ -67,6 +82,11 @@ import { IMPORTANCE_RANK } from "./defaults.js";
 import { hiddenDependentsError, memoryHasDependentsError } from "./deletion.js";
 import { rowToAuditEvent, rowToMemory } from "./postgres-records.js";
 import { createEventId, isUuid, type StoredMemory } from "./records.js";
+import {
+	noRecordedModelError,
+	reembedInProgressError,
+	reembedInProgressNote,
+} from "./reembed.js";
 import { driverDetail, throwIfConsolidationChanged } from "./sql-store.js";
 import {
 	assertPruneFilterHasSelector,
@@ -85,6 +105,8 @@ import {
 	type StoreLexicalCandidate,
 	type StoreLexicalQuery,
 	type StoreMemoryFilter,
+	type StoreReembedding,
+	type StoreReembedState,
 	type StoreVectorCandidate,
 	type StoreVectorQuery,
 	type ValidatedPruneFilter,
@@ -196,9 +218,10 @@ function columnInstallation(column: EmbeddingColumn): {
 function dimensionsMismatchError(
 	installed: number,
 	embedder: Embedder,
+	note = "",
 ): MnemocyteError {
 	return new MnemocyteError({
-		message: `embedder.dimensions (${embedder.dimensions}) does not match this installation's ${installed}-dimension embedding column. Configure an embedder that returns ${installed} dimensions (many embedding models take a dimensions option), or install Mnemocyte in a fresh database for ${embedder.dimensions}-dimension embeddings; migrate() does not change the dimension of an existing installation.`,
+		message: `embedder.dimensions (${embedder.dimensions}) does not match this installation's ${installed}-dimension embedding column. Configure an embedder that returns ${installed} dimensions (many embedding models take a dimensions option), or switch the installation with mnemocyte reembed; migrate() does not change the dimension of an existing installation.${note}`,
 		code: "CONFIG",
 		reason: "DIMENSIONS_MISMATCH",
 	});
@@ -309,6 +332,13 @@ function assertVectorType(value: string): VectorType {
 }
 
 export { assertPgvectorVersion };
+
+/** Rows whose ids are UUIDs; others cannot match a row. */
+function uuidRows<Row extends { readonly id: string }>(
+	rows: readonly Row[],
+): Row[] {
+	return rows.filter((row) => isUuid(row.id));
+}
 
 /** Ids that are not UUIDs cannot match a row, so they are never sent. */
 function uuidsOnly(ids: readonly string[]): string[] {
@@ -466,7 +496,7 @@ export function createPostgresStore(
 		}
 		let row: MetaRow | null;
 		try {
-			const storedModels = await getStoredEmbeddingModels(client, tables);
+			const storedModels = await storedModelsOutsideSwitch();
 			if (storedModels.length > 1) {
 				throw mixedModelsError();
 			}
@@ -506,12 +536,16 @@ export function createPostgresStore(
 		const vectorType = assertVectorType(meta.vectorType);
 		vectorTypePromise ??= Promise.resolve(vectorType);
 		if (meta.embeddingDimensions !== embedder.dimensions) {
-			throw dimensionsMismatchError(meta.embeddingDimensions, embedder);
+			throw dimensionsMismatchError(
+				meta.embeddingDimensions,
+				embedder,
+				await switchNote(meta.embeddingModel),
+			);
 		}
 		let installationModel = meta.embeddingModel;
 		if (installationModel === null) {
 			try {
-				const storedModels = await getStoredEmbeddingModels(client, tables);
+				const storedModels = await storedModelsOutsideSwitch();
 				if (storedModels.length > 1) {
 					throw mixedModelsError();
 				}
@@ -544,12 +578,170 @@ export function createPostgresStore(
 		}
 		if (installationModel !== embedder.model) {
 			throw new MnemocyteError({
-				message: `embedder.model ("${embedder.model}") must match mnemocyte_meta.embedding_model ("${installationModel}"). Configure the recorded model, or explicitly re-embed existing memories and update the installation metadata.`,
+				message: `embedder.model ("${embedder.model}") must match mnemocyte_meta.embedding_model ("${installationModel}"). Configure the recorded model, or switch the installation to the new one with mnemocyte reembed.${await switchNote(installationModel)}`,
 				code: "CONFIG",
 				reason: "MODEL_MISMATCH",
 			});
 		}
 	}
+
+	/**
+	 * The stored models, up to two, without the one a switch in progress
+	 * labels re-embedded memories with.
+	 */
+	async function storedModelsOutsideSwitch(): Promise<string[]> {
+		const stored = await getStoredEmbeddingModels(client, tables);
+		if (stored.length < 2) {
+			return stored;
+		}
+		const target = await getReembedMeta(client, tables);
+		if (target === null) {
+			return stored;
+		}
+		// LIMIT 2 may have hidden a third model behind the target's.
+		const others = await client.query<{ embeddingModel: string }>(
+			`SELECT DISTINCT embedding_model AS "embeddingModel"
+			FROM ${tables.memories}
+			WHERE embedding_model <> $1
+			LIMIT 2`,
+			[target.model],
+		);
+		return others.map((row) => row.embeddingModel);
+	}
+
+	/** {@link reembedInProgressNote} when a switch is in progress, else "". */
+	async function switchNote(installedModel: string | null): Promise<string> {
+		let target: ReembedMetaRow | null;
+		try {
+			target = await getReembedMeta(client, tables);
+		} catch {
+			return "";
+		}
+		return target === null ? "" : reembedInProgressNote(target, installedModel);
+	}
+
+	async function reembedState(
+		signal?: AbortSignal,
+	): Promise<StoreReembedState> {
+		const meta = await getInstallationMeta(client, tables);
+		const installed =
+			meta === null
+				? {
+						model: null,
+						dimensions: columnInstallation(await readEmbeddingColumn())
+							.dimensions,
+					}
+				: {
+						model: meta.embeddingModel,
+						dimensions: Number(meta.embeddingDimensions),
+					};
+		const target = await getReembedMeta(client, tables, signal);
+		return {
+			installed,
+			target:
+				target === null
+					? null
+					: { model: target.model, dimensions: target.dimensions },
+		};
+	}
+
+	const reembedding: StoreReembedding = {
+		state: ({ signal }) =>
+			run(() => {
+				throwIfAborted(signal);
+				return reembedState(signal);
+			}),
+		count: ({ target, signal }) =>
+			run(() => countReembedPending(client, tables, target, signal)),
+		start: ({ target, installed, signal }) =>
+			run(async () => {
+				throwIfAborted(signal);
+				if (
+					installed.model === null &&
+					(await hasEmbeddedMemories(client, tables, signal))
+				) {
+					throw noRecordedModelError();
+				}
+				try {
+					await startReembed(client, tables, { ...target, signal });
+				} catch (error) {
+					if (!isReembedStartConflict(error)) {
+						throw error;
+					}
+					// Another run started first.
+					const found = await getReembedMeta(client, tables, signal);
+					if (
+						found === null ||
+						found.model !== target.model ||
+						found.dimensions !== target.dimensions
+					) {
+						throw found === null
+							? error
+							: reembedInProgressError(found, target);
+					}
+				}
+			}),
+		pending: ({ target, afterId, limit, signal }) =>
+			run(() =>
+				listReembedPending(client, tables, {
+					target,
+					...(afterId === undefined ? {} : { afterId }),
+					limit,
+					...(signal === undefined ? {} : { signal }),
+				}),
+			),
+		write: ({ target, column, rows, signal }) =>
+			run(async () => {
+				throwIfAborted(signal);
+				return writeReembedded(client, tables, {
+					column: column === "next" ? NEXT_EMBEDDING_COLUMN : "embedding",
+					vectorType:
+						column === "next"
+							? vectorTypeFor(target.dimensions)
+							: await getVectorType(),
+					model: target.model,
+					dimensions: target.dimensions,
+					rows: uuidRows(rows),
+					...(signal === undefined ? {} : { signal }),
+				});
+			}),
+		prepareSwap: ({ signal }) =>
+			run(async () => {
+				throwIfAborted(signal);
+				const target = await getReembedMeta(client, tables, signal);
+				if (target !== null) {
+					await buildNextIndex(client, tables, target.vectorType, signal);
+				}
+			}),
+		swap: ({ target, signal }) =>
+			run(async () => {
+				throwIfAborted(signal);
+				const swapped = await swapReembed(client, tables, {
+					...target,
+					...(signal === undefined ? {} : { signal }),
+				});
+				if (swapped) {
+					// The installation's model, size and column type changed.
+					compatibilityChecks.clear();
+					vectorTypePromise = undefined;
+				}
+				return swapped;
+			}),
+		cancel: ({ signal }) =>
+			run(async () => {
+				throwIfAborted(signal);
+				const state = await reembedState(signal);
+				if (state.target === null) {
+					return false;
+				}
+				await cancelReembed(client, tables, {
+					target: state.target,
+					installed: state.installed,
+					...(signal === undefined ? {} : { signal }),
+				});
+				return true;
+			}),
+	};
 
 	async function vectorCandidates(
 		filter: StoreMemoryFilter,
@@ -938,6 +1130,7 @@ export function createPostgresStore(
 				getMemoryStatsCounts(client, tables, selector, now, signal),
 			);
 		},
+		reembedding,
 	};
 }
 

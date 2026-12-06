@@ -32,12 +32,14 @@ const MIGRATE_FIRST =
 /**
  * Throw unless every bundled migration is in the database, tracked or not.
  * The change rewrites the column `0003` creates, and a later migration may
- * depend on the table as the bundled template has it.
+ * depend on the table as the bundled template has it. `migrateFirst` is the
+ * advice the error ends with.
  */
-async function assertCurrentSchema(
+export async function assertCurrentSchema(
 	tx: SqlExecutor,
 	tables: PostgresTables,
 	options: SqlQueryOptions,
+	migrateFirst: string = MIGRATE_FIRST,
 ): Promise<void> {
 	const versions = await readAppliedVersions(tx, options, tables);
 	let applied: number;
@@ -49,14 +51,14 @@ async function assertCurrentSchema(
 	}
 	if (applied === 0) {
 		throw new MnemocyteError({
-			message: `Mnemocyte's tables are not installed in this database. ${MIGRATE_FIRST} A fresh install takes textSearchConfig directly.`,
+			message: `Mnemocyte's tables are not installed in this database. ${migrateFirst}${migrateFirst === MIGRATE_FIRST ? " A fresh install takes textSearchConfig directly." : ""}`,
 			code: "MIGRATION",
 			reason: "SCHEMA_MISSING",
 		});
 	}
 	if (applied < MIGRATIONS.length) {
 		throw new MnemocyteError({
-			message: `${MIGRATIONS.length - applied} Mnemocyte migration${MIGRATIONS.length - applied === 1 ? " is" : "s are"} pending. ${MIGRATE_FIRST}`,
+			message: `${MIGRATIONS.length - applied} Mnemocyte migration${MIGRATIONS.length - applied === 1 ? " is" : "s are"} pending. ${migrateFirst}`,
 			code: "MIGRATION",
 			reason: "SCHEMA_MISSING",
 		});

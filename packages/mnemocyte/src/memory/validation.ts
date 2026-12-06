@@ -4,6 +4,7 @@ import { resolveBoosts, resolveFusion } from "../retrieval/scorer.js";
 import type {
 	AddInput,
 	AddManyInput,
+	CancelReembedInput,
 	ConsolidateInput,
 	ContextInput,
 	ContextWithMemoriesInput,
@@ -26,6 +27,8 @@ import type {
 	ProviderResilienceConfig,
 	PruneAuditLogInput,
 	PruneInput,
+	ReembedInput,
+	ReembedProgress,
 	RetrievalConfig,
 	ScopedReadOptions,
 	SearchInput,
@@ -356,6 +359,19 @@ const INPUT_KEYS: Readonly<Record<CheckedInput, readonly string[]>> = {
 	}),
 	stats: inputKeys<StatsInput>({
 		scope: true,
+		allNamespaces: true,
+		signal: true,
+	}),
+	reembed: inputKeys<ReembedInput>({
+		allNamespaces: true,
+		batchSize: true,
+		maxBatches: true,
+		swap: true,
+		dryRun: true,
+		onProgress: true,
+		signal: true,
+	}),
+	cancelReembed: inputKeys<CancelReembedInput>({
 		allNamespaces: true,
 		signal: true,
 	}),
@@ -1264,6 +1280,84 @@ export function validatePruneAuditLogInput(
 		batchSize,
 		dryRun: input.dryRun === true,
 	};
+}
+
+/** {@link ReembedInput}, validated. */
+export interface ValidatedReembedInput {
+	readonly batchSize: number;
+	readonly maxBatches?: number;
+	readonly swap: boolean;
+	readonly dryRun: boolean;
+	readonly onProgress?: (progress: ReembedProgress) => void;
+}
+
+/** Throw `"VALIDATION"` unless `allNamespaces` is `true`. */
+function assertAllNamespaces(value: unknown, method: string): void {
+	if (value !== true) {
+		throw new MnemocyteError({
+			message: `${method} needs allNamespaces: true: a switch changes every memory of the installation.`,
+			code: "VALIDATION",
+		});
+	}
+}
+
+/**
+ * Validate a {@link ReembedInput}: `allNamespaces: true`, a `batchSize`
+ * from 1 to `maxBatchSize`, a positive integer `maxBatches`.
+ */
+export function validateReembedInput(
+	input: ReembedInput,
+	maxBatchSize: number,
+	defaultBatchSize: number,
+): ValidatedReembedInput {
+	assertInputKeys("reembed", input);
+	assertAllNamespaces(input.allNamespaces, "reembed");
+	const batchSize = input.batchSize ?? defaultBatchSize;
+	if (
+		!Number.isInteger(batchSize) ||
+		batchSize < 1 ||
+		batchSize > maxBatchSize
+	) {
+		throw new MnemocyteError({
+			message: `batchSize must be an integer from 1 to ${maxBatchSize}.`,
+			code: "VALIDATION",
+		});
+	}
+	if (
+		input.maxBatches !== undefined &&
+		(!Number.isInteger(input.maxBatches) || input.maxBatches < 1)
+	) {
+		throw new MnemocyteError({
+			message: "maxBatches must be a positive integer.",
+			code: "VALIDATION",
+		});
+	}
+	assertOptionalBoolean(input.swap, "swap");
+	assertOptionalBoolean(input.dryRun, "dryRun");
+	if (
+		input.onProgress !== undefined &&
+		typeof input.onProgress !== "function"
+	) {
+		throw new MnemocyteError({
+			message: "onProgress must be a function.",
+			code: "VALIDATION",
+		});
+	}
+	assertOptionalSignal(input.signal);
+	return {
+		batchSize,
+		...(input.maxBatches === undefined ? {} : { maxBatches: input.maxBatches }),
+		swap: input.swap !== false,
+		dryRun: input.dryRun === true,
+		...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
+	};
+}
+
+/** Validate a {@link CancelReembedInput}. */
+export function validateCancelReembedInput(input: CancelReembedInput): void {
+	assertInputKeys("cancelReembed", input);
+	assertAllNamespaces(input.allNamespaces, "cancelReembed");
+	assertOptionalSignal(input.signal);
 }
 
 /** Validate a {@link FindDuplicatesInput} and return its visibility. */

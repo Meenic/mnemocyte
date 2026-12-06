@@ -48,6 +48,7 @@ src/cli/
   drizzle.ts             renderDrizzleSchema, renderDrizzleSetupSql, renderDrizzleTextSearchIndexSql, readDrizzleSchemaShape
   generate.ts            generateCommand and the steps it prints
   text-search.ts         textSearchTarget / textSearchCommand
+  reembed.ts             reembedTarget / reembedCommand
 src/db/migrations/inspect.ts   inspectPostgresInstallation: the facts check reports
 src/db/pgvector.ts             assertPgvectorVersion (shared with the store)
 ```
@@ -444,12 +445,13 @@ and needs no transaction, so it also works on a `batch`-only executor:
 - when no migration is pending, the text search configuration from
   `content_tsv`'s generated expression (a missing column or an expression
   of another shape makes the migrations `invalid`), the `installation`
-  row, and the stored models when the row is missing or records no model.
+  row, the `reembed` row of a switch in progress, and the stored models
+  when the row is missing or records no model.
 
 The libSQL one, `inspectLibsqlInstallation`, reads `sqlite_version()`,
 `mnemocyte_migrations`, the embedding column's declared type
-(`F32_BLOB(n)`, from `pragma_table_info`), `mnemocyte_meta` and the FTS5
-table's tokenizer, without a transaction. Its report has `pgvectorVersion: null` and
+(`F32_BLOB(n)`, from `pragma_table_info`), `mnemocyte_meta` (both rows)
+and the FTS5 table's tokenizer, without a transaction. Its report has `pgvectorVersion: null` and
 `sqliteVersion`, whose presence `evaluateInstallation` takes as libSQL: it
 skips the pgvector problems and the untracked note (libSQL has no
 adoption), links the libSQL guide, and words the tokenizer mismatch for
@@ -474,7 +476,8 @@ follows the client: one stored model is what the client would record and
 then compare; several are a problem. Notes pass: an untracked but current
 schema, a missing row over a sized column (`INSTALLATION_ROW_MISSING`,
 which the client writes on its first add or search),
-and an empty installation without a model. A column without a size has no
+an empty installation without a model, and a switch of embedding model in
+progress (`REEMBED_IN_PROGRESS`). A column without a size has no
 dimensions to compare, so it gets no `DIMENSIONS_MISMATCH`.
 
 Exit 1 on a problem. A report that cannot be read (no connection) is exit
@@ -525,6 +528,35 @@ the name when the file is applied; `check` compares it with the
 installation's configuration after `normalizeTextSearchConfig` (unquoted
 names fold to lower case, a `pg_catalog.` prefix is dropped), because
 `check` sends only reads and never asks the server to resolve the name.
+
+## `reembed`
+
+`reembedTarget` calls `runReembed` (`memory/reembed.ts`, the function
+behind `experimental.reembed`) with the target's store and the memory
+file's embedder (decision 114):
+
+1. It needs a memory file: on a `DATABASE_URL` target it throws a
+   `CliError` with exit code 2, since there is no embedder. A store without
+   `reembedding` (in-memory, custom) prints a note and returns 0.
+2. `resolveTarget` is called with `direct: true`, so a store without
+   interactive transactions (Neon's `neon()`) runs over the CLI's own
+   connection, checked against the app's before and after, as for
+   `text-search`; that also keeps `CREATE INDEX CONCURRENTLY` off a
+   driver that may wrap statements.
+3. A dry run (`runReembed` with `dryRun`) counts the memories and their
+   characters. With the memory file on the installation's model and
+   nothing pending, it says so and returns 0. `--dry-run` prints the plan
+   and stops.
+4. `io.confirm` asks, with what the switch locks, unless `--yes`; no
+   terminal or anything but yes returns 1 with nothing changed.
+5. The run prints a line every 10 batches, one before the index build
+   (it names the build on Postgres only; libSQL has no vector index) and
+   one before the swap, then the result. `"partial"` returns 1.
+
+`--stop-before-swap` passes `swap: false`. `--cancel` reads the state,
+asks (unless `--yes`), and calls `runCancelReembed`; `--dry-run` with it
+only says what it would cancel. The two flags together, and
+`--dimensions`, are usage errors.
 
 ## `generate`
 
@@ -671,6 +703,10 @@ Windows and an immediate exit can cut output short.
   comparing it, and `text-search` with a yes, a no, no terminal, `--yes`,
   `--dry-run` and `--dry-run --json`; a memory file whose store has a
   `schemaName` through `migrate` and `check`, and `assertSchemaFlag`.
+- `test/contract/cli-reembed.test.ts` (libSQL, in process): `reembed`
+  with `--dry-run`, a no and no terminal; `--stop-before-swap`, `check`'s
+  `REEMBED_IN_PROGRESS` note during the switch, the swap on the next run
+  and nothing to do after it; `--cancel` with a switch and without.
 - `test/contract/cli-direct.test.ts` (PGlite, in process):
   `directConnection` for `neon()`, Drizzle over it, a batch-only executor
   and a transactional one; `chooseDirectUrl`; `migrateTarget` and

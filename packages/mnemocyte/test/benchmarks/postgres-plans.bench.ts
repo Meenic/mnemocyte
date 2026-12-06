@@ -8,6 +8,7 @@ import {
 	describeServer,
 	halfvecPhase,
 	keyIndexPhase,
+	reembedPhase,
 	textSearchPhase,
 	vectorPhase,
 } from "./postgres/phases.js";
@@ -25,7 +26,7 @@ const scale = Number(process.env.MNEMOCYTE_BENCH_SCALE ?? "1");
 const runs = Number(process.env.MNEMOCYTE_BENCH_RUNS ?? "5");
 const phases = (
 	process.env.MNEMOCYTE_BENCH_PHASES ??
-	"halfvec,vector,audit,history,textsearch,keyindex"
+	"halfvec,vector,audit,history,textsearch,keyindex,reembed"
 )
 	.split(",")
 	.map((phase) => phase.trim());
@@ -109,6 +110,15 @@ describe.skipIf(!databaseUrl)("Postgres index plans", () => {
 		async () => {
 			await keyIndexPhase(ctx);
 			ctx.report.flush("Scope key index");
+		},
+	);
+
+	test.runIf(phases.includes("reembed"))(
+		"reembed: a switch of embedding model, same size and to halfvec",
+		{ timeout: 2 * HOUR },
+		async () => {
+			await reembedPhase(ctx);
+			ctx.report.flush("Re-embedding");
 		},
 	);
 

@@ -171,6 +171,20 @@ first write, the model. A client with another model or size throws
 `F32_BLOB(n)` type, the model from the stored memories (or the embedder's
 when there are none).
 
+To move to another model, of the same size or another, point the memory
+file's embedder at it and run `pnpm exec mnemocyte reembed`, as on
+[Postgres](./postgres.md#switch-embedding-models). It adds an
+`embedding_next F32_BLOB(n)` column, fills it in batches while search
+stays on the old embeddings, then swaps it in one write transaction. The
+swap drops the old column, and SQLite rewrites the whole table to purge
+it, so other writes wait (or fail with `SQLITE_BUSY` from another process)
+until it finishes. There is no vector index to build.
+
+Deploy the app with the new embedder right after the swap. libSQL does not
+check a vector's size against `F32_BLOB(n)`, so after a switch to another
+size, a process still on the old model stores its memories, and searches
+of their scope then throw `"DB"` ("vectors must have the same length") until `mnemocyte reembed` runs again and re-embeds them.
+
 ## Writes
 
 Writes run one at a time: every write that needs several statements is one

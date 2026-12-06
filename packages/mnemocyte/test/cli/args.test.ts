@@ -172,7 +172,7 @@ describe("parseCliArgs", () => {
 	test.each([
 		[
 			["init", "--schema", "memory"],
-			"--schema applies to migrate, check, sql, generate and text-search, not to init.",
+			"--schema applies to migrate, check, sql, generate, text-search and reembed, not to init.",
 		],
 		[["migrate", "--schema", "Memory"], "--schema must be lower case letters"],
 		[["migrate", "--schema", "pg_memory"], "must not start with pg_"],
@@ -228,7 +228,7 @@ describe("parseCliArgs", () => {
 		],
 		[
 			["generate", "--adapter", "drizzle", "--yes"],
-			"--yes applies to migrate and text-search, not to generate.",
+			"--yes applies to migrate, text-search and reembed, not to generate.",
 		],
 		[["generate", "--adapter", "drizzle", "--out="], "--out needs a path."],
 		[["generate", "drizzle"], 'Unexpected argument "drizzle"'],
@@ -254,15 +254,15 @@ describe("parseCliArgs", () => {
 		[["migrate", "--force"], "Unknown option '--force'."],
 		[
 			["check", "--yes"],
-			"--yes applies to migrate and text-search, not to check.",
+			"--yes applies to migrate, text-search and reembed, not to check.",
 		],
 		[
 			["sql", "--dry-run"],
-			"--dry-run applies to migrate, init, generate and text-search, not to sql.",
+			"--dry-run applies to migrate, init, generate, text-search and reembed, not to sql.",
 		],
 		[
 			["init", "--yes"],
-			"--yes applies to migrate and text-search, not to init.",
+			"--yes applies to migrate, text-search and reembed, not to init.",
 		],
 		[["init", "--config", "m.ts"], "--config does not apply to init."],
 		[["init", "--env-file", ".env.x"], "--env-file does not apply to init."],

@@ -60,6 +60,12 @@ import {
 	normalizeTags,
 	type StoredMemory,
 } from "./records.js";
+import {
+	DEFAULT_REEMBED_BATCH_SIZE,
+	MAX_REEMBED_BATCH_SIZE,
+	runCancelReembed,
+	runReembed,
+} from "./reembed.js";
 import type {
 	MemoryStore,
 	StoreDeleteResult,
@@ -80,6 +86,7 @@ import {
 	contextInputToSearchInput,
 	type PreparedNewMemory,
 	type PreparedUpdateFields,
+	validateCancelReembedInput,
 	validateConsolidateInput,
 	validateContextInput,
 	validateDeleteInput,
@@ -91,6 +98,7 @@ import {
 	validateNewMemory,
 	validatePruneAuditLogInput,
 	validatePruneInput,
+	validateReembedInput,
 	validateScope,
 	validateSearchInput,
 	validateSelectorInput,
@@ -1179,6 +1187,35 @@ export function createMemoryClient(
 					},
 					(result) => ({ count: result.pairs.length }),
 				);
+			},
+			reembed(input) {
+				return observe(
+					config,
+					store.backend,
+					"reembed",
+					{},
+					async () => {
+						const options = validateReembedInput(
+							input,
+							MAX_REEMBED_BATCH_SIZE,
+							DEFAULT_REEMBED_BATCH_SIZE,
+						);
+						return runReembed(store, config.embedder, {
+							...options,
+							...(input.signal === undefined ? {} : { signal: input.signal }),
+							...(config.provider === undefined
+								? {}
+								: { provider: config.provider }),
+						});
+					},
+					(result) => ({ count: result.reembedded }),
+				);
+			},
+			cancelReembed(input) {
+				return observe(config, store.backend, "cancelReembed", {}, async () => {
+					validateCancelReembedInput(input);
+					return runCancelReembed(store, input.signal);
+				});
 			},
 		},
 	};

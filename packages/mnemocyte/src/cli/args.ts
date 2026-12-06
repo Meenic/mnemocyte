@@ -14,6 +14,7 @@ export type CliCommand =
 	| "sql"
 	| "generate"
 	| "text-search"
+	| "reembed"
 	| "help"
 	| "version";
 
@@ -36,7 +37,10 @@ export interface CliArgs {
 	 * (the memory file's `postgresStore()` names its own).
 	 */
 	readonly schema?: string;
-	/** `--yes`: enable pgvector, or rewrite for `text-search`, without asking. */
+	/**
+	 * `--yes`: enable pgvector, rewrite for `text-search`, or re-embed for
+	 * `reembed`, without asking.
+	 */
 	readonly yes: boolean;
 	/**
 	 * `--dry-run`: report what `migrate`, `init` or `text-search` would do;
@@ -64,6 +68,10 @@ export interface CliArgs {
 	readonly db?: string;
 	/** `--adapter`: the schema format `generate` writes. */
 	readonly adapter?: GenerateAdapter;
+	/** `--cancel`: `reembed` cancels the switch in progress. */
+	readonly cancel?: boolean;
+	/** `--stop-before-swap`: `reembed` re-embeds but does not swap. */
+	readonly stopBeforeSwap?: boolean;
 }
 
 /** The formats `generate --adapter` writes. */
@@ -84,6 +92,8 @@ Commands
                       (--adapter drizzle), without a database
   text-search <name>  Change the text search configuration of keyword
                       search; rewrites the memories table
+  reembed             Switch the installation to the memory file's
+                      embedding model, re-embedding every memory
 
 Options
   -c, --config <path>    Memory file to load (default: memory.ts, .mts, .js
@@ -98,9 +108,11 @@ Options
                          public)
       --env-file <path>  Load this file instead of ./.env.local and ./.env
   -y, --yes              migrate: enable pgvector without asking;
-                         text-search: rewrite without asking
-      --dry-run          migrate, init, text-search: show what would run and
-                         change nothing; generate: print the file
+                         text-search: rewrite without asking; reembed:
+                         re-embed or cancel without asking
+      --dry-run          migrate, init, text-search, reembed: show what
+                         would run and change nothing; generate: print the
+                         file
       --embedder <name>  init: openai (default), openai-compatible, such
                          as a local Ollama, or openrouter
       --db <path>        init: the file that exports the app's Drizzle
@@ -113,6 +125,9 @@ Options
                          instead of standard output; generate: the file to
                          write (default: mnemocyte-schema.ts)
       --adapter <name>   generate: drizzle, a Drizzle schema for drizzle-kit
+      --stop-before-swap reembed: re-embed every memory, but keep search on
+                         the old model until a later run swaps
+      --cancel           reembed: drop the switch in progress
   -h, --help             Show this help
   -v, --version          Show the version
 
@@ -127,12 +142,13 @@ const COMMANDS: ReadonlySet<string> = new Set([
 	"sql",
 	"generate",
 	"text-search",
+	"reembed",
 ]);
 
 /** Flags that only some commands read; anywhere else they are a mistake. */
 const COMMAND_FLAGS = {
-	yes: ["migrate", "text-search"],
-	"dry-run": ["migrate", "init", "generate", "text-search"],
+	yes: ["migrate", "text-search", "reembed"],
+	"dry-run": ["migrate", "init", "generate", "text-search", "reembed"],
 	json: ["check", "migrate", "text-search"],
 	sql: ["migrate"],
 	out: ["sql", "migrate", "generate"],
@@ -140,7 +156,9 @@ const COMMAND_FLAGS = {
 	db: ["init"],
 	adapter: ["generate"],
 	"text-search-config": ["migrate", "check", "sql", "generate"],
-	schema: ["migrate", "check", "sql", "generate", "text-search"],
+	schema: ["migrate", "check", "sql", "generate", "text-search", "reembed"],
+	cancel: ["reembed"],
+	"stop-before-swap": ["reembed"],
 } as const satisfies Record<string, readonly CliCommand[]>;
 
 /** The commands whose `--json` needs `--dry-run`. */
@@ -213,12 +231,12 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
 	const [command, ...rest] = positionals;
 	if (command === undefined) {
 		throw usageError(
-			"Name a command: init, migrate, check, sql, generate or text-search.",
+			"Name a command: init, migrate, check, sql, generate, text-search or reembed.",
 		);
 	}
 	if (!COMMANDS.has(command)) {
 		throw usageError(
-			`Unknown command "${command}". Commands: init, migrate, check, sql, generate, text-search.`,
+			`Unknown command "${command}". Commands: init, migrate, check, sql, generate, text-search, reembed.`,
 		);
 	}
 	// text-search takes the configuration's name; no other command takes an
@@ -244,6 +262,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
 		"adapter",
 		"text-search-config",
 		"schema",
+		"cancel",
+		"stop-before-swap",
 	] as const) {
 		const owners: readonly string[] = COMMAND_FLAGS[flag];
 		if (values[flag] !== undefined && !owners.includes(command)) {
@@ -282,8 +302,16 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
 			}
 		}
 	}
-	if (command === "text-search" && values.dimensions !== undefined) {
-		throw usageError("--dimensions does not apply to text-search.");
+	if (
+		(command === "text-search" || command === "reembed") &&
+		values.dimensions !== undefined
+	) {
+		throw usageError(`--dimensions does not apply to ${command}.`);
+	}
+	if (values.cancel === true && values["stop-before-swap"] === true) {
+		throw usageError(
+			"--cancel and --stop-before-swap cannot be used together.",
+		);
 	}
 	for (const flag of ["config", "env-file", "out", "db"] as const) {
 		if (values[flag] === "") {
@@ -324,6 +352,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
 		dryRun: values["dry-run"] === true,
 		json: values.json === true,
 		...(values.sql === true ? { sql: true } : {}),
+		...(values.cancel === true ? { cancel: true } : {}),
+		...(values["stop-before-swap"] === true ? { stopBeforeSwap: true } : {}),
 		...(values.config === undefined ? {} : { config: values.config }),
 		...(values["env-file"] === undefined
 			? {}
@@ -369,6 +399,8 @@ function parse(argv: readonly string[]) {
 			embedder: { type: "string" },
 			db: { type: "string" },
 			adapter: { type: "string" },
+			cancel: { type: "boolean" },
+			"stop-before-swap": { type: "boolean" },
 			help: { type: "boolean", short: "h" },
 			version: { type: "boolean", short: "v" },
 		},

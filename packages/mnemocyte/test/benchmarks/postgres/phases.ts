@@ -8,10 +8,19 @@ import { postgresStore } from "mnemocyte/postgres";
 import { expect } from "vitest";
 import { MIGRATIONS } from "../../../src/db/migrations/bundled.js";
 import { splitStatements } from "../../../src/db/migrations/runner.js";
+import {
+	buildNextIndex,
+	listReembedPending,
+	NEXT_EMBEDDING_INDEX,
+	startReembed,
+	swapReembed,
+	writeReembedded,
+} from "../../../src/db/queries/reembed.js";
 import { selectMemoryColumns } from "../../../src/db/rows.js";
 import { postgresScope } from "../../../src/db/scope.js";
 import { createSqlParams } from "../../../src/db/sql.js";
 import {
+	DEFAULT_TABLES,
 	LEGACY_SCOPE_KEY_INDEX,
 	SCOPE_KEY_INDEX,
 	sqlStringLiteral,
@@ -112,12 +121,16 @@ function entities(
  * lands near one stored memory's cluster and an `addMany` writes vectors
  * that look like stored ones.
  */
-function benchClient(ctx: BenchContext, dimensions: number) {
+function benchClient(
+	ctx: BenchContext,
+	dimensions: number,
+	model: string = BENCH_MODEL,
+) {
 	const recorder = createRecorder(ctx.db);
 	const random = generator(11);
 	let base: number[] = Array.from({ length: dimensions }, () => 0);
 	const embedder: Embedder = {
-		model: BENCH_MODEL,
+		model,
 		dimensions,
 		async embed(texts) {
 			return texts.map(() => base.map((x) => x + (random() * 1.6 - 0.8)));
@@ -1716,4 +1729,228 @@ export async function keyIndexPhase(ctx: BenchContext): Promise<void> {
 		]);
 	}
 	await noteSizes(ctx);
+}
+
+const REEMBED_MODEL = "mnemocyte-bench-next";
+const REEMBED_BATCH = 100;
+
+/**
+ * One switch of the installation to `to` dimensions with the library's
+ * statements, on a dataset already seeded at `from`: the reads and writes of
+ * a batch measured, the fill done in SQL (each memory's old vector, repeated
+ * to the new size), the index build timed as shipped (`CREATE INDEX
+ * CONCURRENTLY` at the server's `maintenance_work_mem`) and at 1 GB, a plain
+ * `CREATE INDEX` for comparison (rolled back), the swap's check measured and
+ * the swap timed, and vector search before and after.
+ */
+async function reembedSwitch(
+	ctx: BenchContext,
+	section: string,
+	from: number,
+	to: number,
+): Promise<void> {
+	const { db, runs } = ctx;
+	const tables = DEFAULT_TABLES;
+	const variant = `${from} → ${to}`;
+	const nextType = to > 2000 ? "halfvec" : "vector";
+
+	const before = benchClient(ctx, from);
+	before.setBase(await storedVector(db, LARGE, 0));
+	{
+		const { settings, vector } = await searchStatements(before, LARGE);
+		ctx.report.add(section, {
+			case: `vector search, ${LARGE}, before the switch`,
+			variant,
+			measurement: await measure(db, vector, { prelude: [settings], runs }),
+		});
+	}
+
+	const startMs = await elapsed(() =>
+		startReembed(db, tables, { model: REEMBED_MODEL, dimensions: to }),
+	);
+	ctx.report.add(section, {
+		case: "start: ADD COLUMN and the switch's row",
+		variant,
+		note: `${startMs.toFixed(1)} ms`,
+	});
+
+	// The pending read of the first batch and of one in the middle.
+	const recorder = createRecorder(db);
+	const target = { model: REEMBED_MODEL, dimensions: to };
+	const first = await listReembedPending(recorder.executor, tables, {
+		target,
+		limit: REEMBED_BATCH,
+	});
+	const firstRead = findStatement(recorder.log, "ORDER BY m.id");
+	const [middle] = await db.query<{ id: string }>(
+		`SELECT id::text AS id FROM mnemocyte_memories ORDER BY id
+		OFFSET (SELECT count(*) / 2 FROM mnemocyte_memories) LIMIT 1`,
+		[],
+	);
+	recorder.clear();
+	await listReembedPending(recorder.executor, tables, {
+		target,
+		afterId: expectDefined(middle).id,
+		limit: REEMBED_BATCH,
+	});
+	const middleRead = findStatement(recorder.log, "ORDER BY m.id");
+	for (const [label, statement] of [
+		["first batch", firstRead],
+		["batch after the middle id", middleRead],
+	] as const) {
+		const m = await measure(db, statement, { runs });
+		ctx.report.add(section, {
+			case: `pending read, ${label} (${REEMBED_BATCH} rows)`,
+			variant,
+			measurement: m,
+		});
+		if (ctx.scale === 1) {
+			expect(m.indexes).toContain(INDEX.pkey);
+		}
+	}
+
+	// One batch's write, rolled back.
+	const random = generator(5);
+	recorder.clear();
+	recorder.block((statement) => statement.sql.startsWith("UPDATE"));
+	const write = await capture(() =>
+		writeReembedded(recorder.executor, tables, {
+			column: "embedding_next",
+			vectorType: nextType,
+			model: REEMBED_MODEL,
+			dimensions: to,
+			rows: first.map((row) => ({
+				...row,
+				embedding: Array.from({ length: to }, () => random() * 2 - 1),
+			})),
+		}),
+	);
+	recorder.block(undefined);
+	ctx.report.add(section, {
+		case: `write of one batch (${first.length} rows)`,
+		variant,
+		measurement: await measure(db, write, { runs }),
+	});
+
+	// The fill, in SQL rather than through an embedder.
+	const repeat = to / from;
+	const fill = `UPDATE mnemocyte_memories SET embedding_next = (${Array.from({ length: repeat }, () => "embedding::real[]").join(" || ")})::${nextType}(${to}), embedding_model = ${sqlStringLiteral(REEMBED_MODEL)}, embedding_dimensions = ${to} WHERE embedding IS NOT NULL`;
+	const fillMs = await elapsed(() => db.query(fill, []));
+	ctx.report.add(section, {
+		case: "fill in one UPDATE (not the shipped path)",
+		variant,
+		note: `${(fillMs / 1000).toFixed(1)} s`,
+	});
+	await db.query("VACUUM ANALYZE mnemocyte_memories", []);
+
+	// A resumed run reads from the first id, past every filled memory.
+	ctx.report.add(section, {
+		case: "pending read from the start, only the last 100 ids pending",
+		variant,
+		measurement: await measure(db, firstRead, {
+			runs,
+			setup: [
+				`UPDATE mnemocyte_memories SET embedding_model = ${sqlStringLiteral(BENCH_MODEL)} WHERE id IN (SELECT id FROM mnemocyte_memories ORDER BY id DESC LIMIT 100)`,
+			],
+		}),
+	});
+
+	// The index build: shipped, then at 1 GB, then a plain build for comparison.
+	const [server] = await db.query<{ mwm: string }>(
+		"SELECT current_setting('maintenance_work_mem') AS mwm",
+		[],
+	);
+	const shippedMs = await elapsed(() => buildNextIndex(db, tables, nextType));
+	const [size] = await db.query<{ bytes: string }>(
+		`SELECT pg_relation_size('${NEXT_EMBEDDING_INDEX}')::text AS bytes`,
+		[],
+	);
+	ctx.report.add(section, {
+		case: "CREATE INDEX CONCURRENTLY on the new column",
+		variant: `${variant}, maintenance_work_mem ${server?.mwm ?? "?"}`,
+		note: `${(shippedMs / 1000).toFixed(1)} s, index ${formatBytes(Number(size?.bytes ?? 0))}`,
+	});
+	await db.query(`DROP INDEX ${NEXT_EMBEDDING_INDEX}`, []);
+	await db.query("SET maintenance_work_mem = '1GB'", []);
+	const oneGbMs = await elapsed(() => buildNextIndex(db, tables, nextType));
+	ctx.report.add(section, {
+		case: "CREATE INDEX CONCURRENTLY on the new column",
+		variant: `${variant}, maintenance_work_mem 1GB`,
+		note: `${(oneGbMs / 1000).toFixed(1)} s`,
+	});
+	const plainMs = await rolledBack(db, async (tx) =>
+		elapsed(async () => {
+			await tx.query(`DROP INDEX ${NEXT_EMBEDDING_INDEX}`, []);
+			await tx.query(
+				`CREATE INDEX ${NEXT_EMBEDDING_INDEX} ON mnemocyte_memories USING hnsw (embedding_next ${nextType}_cosine_ops)`,
+				[],
+			);
+		}),
+	);
+	ctx.report.add(section, {
+		case: "plain CREATE INDEX, for comparison (rolled back)",
+		variant: `${variant}, maintenance_work_mem 1GB`,
+		note: `${(plainMs / 1000).toFixed(1)} s, holding a SHARE lock that blocks writes`,
+	});
+	await db.query("RESET maintenance_work_mem", []);
+
+	// The swap's check reads every row under ACCESS EXCLUSIVE.
+	const check: SqlStatement = {
+		sql: "SELECT EXISTS (SELECT 1 FROM mnemocyte_memories WHERE embedding IS NOT NULL AND (embedding_model <> $1 OR embedding_dimensions <> $2::int)) AS found",
+		params: [REEMBED_MODEL, to],
+	};
+	ctx.report.add(section, {
+		case: "the swap's check, nothing pending",
+		variant,
+		measurement: await measure(db, check, { runs }),
+	});
+	let swapped = false;
+	const swapMs = await elapsed(async () => {
+		swapped = await swapReembed(db, tables, {
+			model: REEMBED_MODEL,
+			dimensions: to,
+		});
+	});
+	expect(swapped).toBe(true);
+	ctx.report.add(section, {
+		case: "swap: the check, DROP and RENAME COLUMN, RENAME INDEX",
+		variant,
+		note: `${swapMs.toFixed(0)} ms`,
+	});
+	await noteSizes(ctx);
+
+	const after = benchClient(ctx, to, REEMBED_MODEL);
+	after.setBase((await storedVector(db, LARGE, 0)).slice(0, to));
+	for (const entityId of [SMALL, LARGE]) {
+		const { settings, vector } = await searchStatements(after, entityId);
+		const m = await measure(db, vector, { prelude: [settings], runs });
+		ctx.report.add(section, {
+			case: `vector search, ${entityId}, after the swap`,
+			variant,
+			measurement: m,
+		});
+		if (entityId === LARGE && ctx.scale === 1) {
+			expect(m.indexes).toContain(INDEX.hnsw);
+		}
+	}
+}
+
+/**
+ * Re-embedding (`experimental.reembed`): a switch of the 132,000-memory
+ * dataset to another model of the same size, and of the 42,000-memory one
+ * from 1,536 to 3,072 dimensions (`halfvec`).
+ */
+export async function reembedPhase(ctx: BenchContext): Promise<void> {
+	await setupMemories(
+		ctx,
+		1536,
+		entities(ctx, { large: 30_000, mid: 2_000, smallCount: 1_000 }),
+	);
+	await reembedSwitch(ctx, "reembed, same size", 1536, 1536);
+	await setupMemories(
+		ctx,
+		1536,
+		entities(ctx, { large: 30_000, mid: 2_000, smallCount: 100 }),
+	);
+	await reembedSwitch(ctx, "reembed, to halfvec", 1536, 3072);
 }

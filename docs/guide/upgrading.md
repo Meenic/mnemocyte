@@ -2,8 +2,8 @@
 
 How to move an app from Mnemocyte 0.5 to the current release. Each section
 lists what a release changed that existing code or data notices; read the
-ones between your version and the current one, in order. The full list of changes is in the
-[changelog](../../CHANGELOG.md).
+ones between your version and the current one, in order. The full list
+of changes is in the [changelog](../../CHANGELOG.md).
 
 After upgrading the package, run `pnpm exec mnemocyte migrate` (or
 `migrate({ memory })`) in every deploy. 0.6, 1.1, 1.6 and 1.7 change
@@ -262,9 +262,10 @@ has one migration.
   `metadata.memoryId`, and an index on it. Adding the column rewrites the
   table under an `ACCESS EXCLUSIVE` lock, so audit reads and audited writes
   wait until it finishes: on 1,000,000 events (150 MB) it took 9.6 s on a
-  laptop, 8.5 s for the rewrite and 1.1 s for the index. Memory reads, and writes
-  with the audit log off, do not wait; `deleteScope` does, since it also
-  deletes the scope's events.
+  laptop, 8.5 s for the rewrite and 1.1 s for the index. Memory reads, and
+  writes with the audit log off, do not wait; `deleteScope` does, since it
+  also deletes the scope's events. Run it at a quiet time if your audit
+  log is large, or trim the log first with `pruneAuditLog`.
 - **Deploy in either order.** 1.1 writes events exactly as 1.0 did, and
   Postgres fills the new column, so 1.1 keeps working before the migration
   and 1.0 keeps working after it. Only the new `memoryId` filter needs the
@@ -359,6 +360,15 @@ setups get one new index from it.
   ```sql
   CREATE UNIQUE INDEX "mnemocyte_memories_scope_key_idx" ON "mnemocyte_memories" USING btree ("namespace","entity_id","agent_id","session_id","key") NULLS NOT DISTINCT WHERE "key" IS NOT NULL;
   ```
+
+  A drizzle-kit setup made with 1.6 or later may also lack the
+  `installation` row of `mnemocyte_meta` until the first `add` or
+  `search` writes it, and 1.5 throws `"INSTALLATION_INVALID"` without it.
+  Insert it with your embedding size (`halfvec` above 2,000 dimensions):
+
+  ```sql
+  INSERT INTO "mnemocyte_meta" ("key", "embedding_dimensions", "vector_type") VALUES ('installation', 1536, 'vector');
+  ```
 - **Replace 1.5 processes soon after the migration.** While both key
   indexes exist, two processes that add the same new key in the same
   scope at the same moment can make the second fail with a unique
@@ -367,8 +377,9 @@ setups get one new index from it.
   A 1.5 process does not, so its `add` throws `"DB"`; adding again updates
   the row.
 - **drizzle-kit:** run `mnemocyte generate --adapter drizzle`, then
-  `drizzle-kit generate`, which writes one `CREATE UNIQUE INDEX`. New
-  setups no longer need the custom migration for the key index; see
+  `drizzle-kit generate`, which writes one `CREATE UNIQUE INDEX` and
+  rewrites no table; writes wait while it builds, as above. New setups no
+  longer need the custom migration for the key index; see
   [manage the tables with drizzle-kit](./postgres.md#manage-the-tables-with-drizzle-kit).
 - **`mnemocyte check` passes on a missing `installation` row.**
   `INSTALLATION_ROW_MISSING` moved from the problems to the notes of
@@ -395,9 +406,18 @@ key index 1.5 used.
   `"MIGRATION"` there until `migrate` runs.
 - **drizzle-kit:** `mnemocyte generate --adapter drizzle` writes the same
   file as 1.6, and `drizzle-kit generate` writes nothing. If you set up
-  drizzle-kit before 1.6, drop the old index in a custom migration of
-  your own (`mnemocyte check` lists 0006 as pending until you do); see
-  [manage the tables with drizzle-kit](./postgres.md#manage-the-tables-with-drizzle-kit).
+  drizzle-kit before 1.6, your custom migration created
+  `mnemocyte_memories_scope_key_idx`, which drizzle-kit does not know.
+  Once every process runs 1.6 or later, drop it in a new custom migration
+  (with your schema name in front if the tables have one). It takes the
+  same lock as migration 0006 above:
+
+  ```sql
+  DROP INDEX IF EXISTS "mnemocyte_memories_scope_key_idx";
+  ```
+
+  Until then `mnemocyte check` lists `0006_drop_old_scope_key_index` as
+  pending; don't run `mnemocyte migrate` for it.
 
 ## 1.7 → 1.8
 

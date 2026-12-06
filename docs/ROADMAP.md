@@ -91,12 +91,23 @@ after.
   nowhere else moved to decisions 23, 109 and 110; the migration tool
   results now live in `guide/migration-tools.md` and decision 109, and
   the version-to-migration list in `guide/postgres.md`.
-- [ ] `docs/trim-guides`: a pass over `docs/guide/` in the style
+- [x] `docs/trim-guides`: a pass over `docs/guide/` in the style
   AGENTS.md's "Documentation" asks for. For example, about 155 of
   `getting-started.md`'s 430 lines cover node-postgres, Drizzle, PGlite
   and a prototype without a database; `guide/postgres.md` already covers
   the three drivers, so getting started can keep one path and link the
   rest. `api.md` is reference and stays long.
+  Decided (decision 113): getting started keeps postgres.js with `init`,
+  and init's other six templates are tested against fixtures. Landed:
+  `getting-started.md` went from 430 lines and 1,628 words to 301 and
+  1,205, and `postgres.md` from 891 and 5,773 to 834 and 5,284; the 15
+  guides went from 39,851 words to 39,087. postgres.md moved "Connect"
+  up and handed its drizzle-kit version notes and per-migration lock
+  notes to `upgrading.md`, which already had most of them. Stale lines
+  were fixed in `limitations.md` (the CLI does open Neon's `Pool`),
+  `ai-tools.md` and `migration-tools.md`. The reference guides (`api.md`,
+  `embedders.md`, `ai-sdk.md`, `libsql.md`, `custom-stores.md`) were
+  current and got no cuts.
 
 ## Memory intelligence
 

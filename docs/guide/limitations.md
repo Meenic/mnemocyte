@@ -36,12 +36,13 @@ them.
   with `"ABORTED"` as soon as the signal fires, but Neon does not say
   whether the statement stops on the server. Assume it runs to the end:
   an aborted `addMany` may still have saved its memories.
-- **`migrate` needs interactive transactions.** It runs each migration in
-  a transaction, so HTTP drivers without one (Neon's HTTP driver) throw
-  `"CONFIG"`, and so does `setTextSearchConfig`. Run both over a
-  connection with transactions, such as Neon's `Pool`
-  ([postgres.md](./postgres.md#neon)). The CLI does not open one for you
-  yet.
+- **`migrate()` needs interactive transactions.** It runs each migration
+  in a transaction, so on Neon's HTTP driver and other batch-only
+  `SqlExecutor`s it throws `"CONFIG"`, and so does `setTextSearchConfig()`.
+  In code, run both over a connection with transactions, such as Neon's
+  `Pool` ([postgres.md](./postgres.md#neon)). `mnemocyte migrate` and
+  `mnemocyte text-search` open one for you
+  ([cli.md](./cli.md#stores-that-cannot-migrate)).
 - **`migrate` does not move an installation between schemas.** With
   `schemaName` set, a fresh install throws `"CONFIG"`
   (`INSTALLATION_ELSEWHERE`) while `search_path` finds Mnemocyte tables in

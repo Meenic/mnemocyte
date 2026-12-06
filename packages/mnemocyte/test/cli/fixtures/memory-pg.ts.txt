@@ -1,0 +1,11 @@
+import { createMemory } from "mnemocyte";
+import { openaiEmbedder } from "mnemocyte/embedders";
+import pg from "pg";
+
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+
+export const memory = createMemory({
+  namespace: "my-agent",
+  store: pool,
+  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
+});

@@ -1,0 +1,13 @@
+import { drizzle } from "drizzle-orm/postgres-js";
+import { createMemory } from "mnemocyte";
+import { openaiEmbedder } from "mnemocyte/embedders";
+import postgres from "postgres";
+
+export const sql = postgres(process.env.DATABASE_URL!);
+export const db = drizzle({ client: sql });
+
+export const memory = createMemory({
+  namespace: "my-agent",
+  store: db,
+  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
+});

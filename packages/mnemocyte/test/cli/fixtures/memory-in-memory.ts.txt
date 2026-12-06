@@ -1,0 +1,7 @@
+import { createMemory } from "mnemocyte";
+import { openaiEmbedder } from "mnemocyte/embedders";
+
+export const memory = createMemory({
+  namespace: "my-agent",
+  embedder: openaiEmbedder({ model: "text-embedding-3-small" }),
+});

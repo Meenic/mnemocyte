@@ -201,10 +201,11 @@ above is from a pnpm project.
   `pg`, `@electric-sql/pglite`. Without any of them the file uses the
   in-memory backend; to switch later, install a driver, delete
   `memory.ts` and run `init` again.
-- **The file** is the matching one from
-  [Getting started](./getting-started.md#4-write-memoryts) with
-  `openaiEmbedder` and `text-embedding-3-small`, and `namespace` set to
-  your package's `name` (`"my-agent"` without one). Change the embedder
+- **The file** is built like the one in
+  [Getting started](./getting-started.md#3-write-memoryts): the chosen
+  client as `store` (none for the in-memory backend), `openaiEmbedder`
+  with `text-embedding-3-small`, and `namespace` set to your package's
+  `name` (`"my-agent"` without one). Change the embedder
   before the first `migrate`: the schema is created for its dimensions.
 - **The env file.** When neither `.env.local` nor `.env` defines
   the embedder's key variable, `OPENAI_API_KEY` by default (an empty
@@ -627,7 +628,7 @@ pnpm exec mnemocyte check --json
   The notes are `SCHEMA_UNTRACKED` (a current schema installed without
   `migrate`), `INSTALLATION_ROW_MISSING` (no `installation` row yet; the
   first `add` or `search` writes it) and `MODEL_NOT_RECORDED` (an empty
-  installation). Before 1.6, `INSTALLATION_ROW_MISSING` was a problem.
+  installation).
 
 `migrate --dry-run --json` prints the plan, with the same fields as
 [`migrate()`](./postgres.md#what-migrate-does) returns:

@@ -17,7 +17,8 @@ files in `node_modules/mnemocyte/dist` carry JSDoc with examples.
 - Mnemocyte never creates tables. Schema changes are numbered migrations:
   run `mnemocyte migrate` (or `migrate({ memory })`), never hand-written DDL.
 - `store` takes a postgres.js `sql`, a node-postgres `Pool` (never a
-  `pg.Client`), a PGlite instance or a Drizzle `db`. Leave it out for tests.
+  `pg.Client`), a PGlite instance, Neon's `neon()`, an `@libsql/client`
+  client or a Drizzle `db` over one of them. Leave it out for tests.
 - Always work through a scope: `memory.for({ entityId })`, or pass `scope`
   to every call. Never call a method without one.
 - One embedding model and one dimension count per installation. Do not
@@ -34,8 +35,9 @@ files in `node_modules/mnemocyte/dist` carry JSDoc with examples.
   `reason`, not on `instanceof` or the message.
 - Do not use anything under `client.experimental`. It can change in a minor
   release.
-- `migrate` and `setTextSearchConfig` need a connection with interactive
-  transactions, not Neon's HTTP driver: use Neon's `Pool` for them.
+- `migrate()` and `setTextSearchConfig()` in code need a connection with
+  interactive transactions, not Neon's HTTP driver: use Neon's `Pool` for
+  them. `mnemocyte migrate` handles this itself.
 ````
 
 ## Why each rule is there
@@ -88,7 +90,7 @@ type-check.
 
 The client holds no connections or timers. Close the database client you
 passed in (`sql.end()`, `pool.end()`, `db.close()`) when a script is done. A
-server keeps it open. See [getting started](./getting-started.md#4-write-memoryts).
+server keeps it open. See [getting started](./getting-started.md#3-write-memoryts).
 
 ### `deleteScope` erases more than you may expect
 
@@ -116,5 +118,5 @@ Use it only when you accept that, and pin the version.
 no interactive transactions, so `migrate({ store: neon(url) })` throws
 `"CONFIG"`. Migrate over Neon's `Pool` on the same database instead
 (`migrate({ store: new Pool({ connectionString }), dimensions })`, then
-`pool.end()`). The app keeps using `neon()` after that. See
-[Neon](./postgres.md#neon).
+`pool.end()`). The app keeps using `neon()` after that. `mnemocyte
+migrate` opens that `Pool` itself. See [Neon](./postgres.md#neon).

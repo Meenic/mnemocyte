@@ -326,6 +326,8 @@ Dated 2026-10-26 unless noted.
     `providerOptions.mnemocyte.extraction`, and the middleware passes such
     calls through, so a model wrapped with memory given as the extraction
     model cannot recurse.
+    (2026-12-23) Extraction can now supersede memories it was shown,
+    ones without a key only when asked to; see decision 116.
 29. **Voyage, Cohere and Gemini embedders** (2026-11-13, landed):
     `voyageEmbedder`, `cohereEmbedder` and `googleEmbedder` in
     `mnemocyte/embedders/voyage`, `/cohere` and `/google` share one
@@ -2677,3 +2679,49 @@ Dated 2026-10-26 unless noted.
       steps say to delete them.
     - Applied before the switch, with memories stored, the `ALTER` fails
       (`expected 3072 dimensions, not 1536`).
+116. **Extraction supersedes what a new fact replaces** (2026-12-23, landed
+    with `feat/extraction-supersede`): the maintainer took the
+    recommendations:
+    - **Only `extracted:` memories by default.** Extraction can already
+      overwrite those by key, so this gives the model no new reach. With
+      the eval harness on hold, no number shows how often small models
+      name the right memory, and the guides said extraction never changes
+      the others.
+    - **`supersedeUnkeyed: true` adds memories without a key,** which
+      covers the 1.5 real-app case (`saveMemory` stored "Alice lives in
+      Berlin.") and an app's own unkeyed ones. A boolean, not a mode: no
+      third mode is expected.
+    - **An app's keyed memory is never superseded,** narrower than the
+      opt-in the roadmap named. A keyed `add` keeps the consolidation
+      link, so the app's next `add` with that key would update a memory
+      search no longer returns.
+    - **An unknown id is ignored and the fact is saved,** as Graphiti does
+      with indexes out of range (`decide_edge_against_candidates` in
+      `edge_operations.py`, read 2026-12-23). A missing `replaces` counts
+      as empty, so models and test mocks that leave it out keep working; a
+      wrong type fails the schema like any other field.
+    - **A failure after the write keeps the new fact and throws.** A
+      `"NOT_FOUND"` or `"CONFLICT"` from `consolidate` is ignored: another
+      call deleted or superseded a memory first. No rollback: deleting the
+      new fact could fail the same way, and both memories side by side is
+      what 1.8 leaves.
+
+    Chosen while building it
+    ([features/ai-sdk.md](./features/ai-sdk.md#superseding)):
+    - The model sees short ids (`m1`), as mem0 maps UUIDs to integers
+      against invented ids (`mem0/memory/main.py`, read 2026-12-23), and
+      only on memories it may supersede.
+    - Before extraction writes a key it was not shown, it takes that key
+      away from a superseded memory that still holds it. Otherwise the
+      new fact would stay hidden behind the consolidation link. `add`
+      itself keeps the link, as documented.
+    - Tags are not merged into the new fact. Extraction sets none, and
+      the next update by key would drop them.
+    - When `saveMemory` stored the new fact in the same turn and the model
+      reuses the old memory's key, the old memory is superseded by
+      `saveMemory`'s. Skipping the item as already stored, as 1.8 does,
+      left the old fact active.
+    - A plain `delete` of a memory that replaced others throws
+      `"CONFLICT"`, as for any survivor (decision 30). An app that deletes
+      extracted memories by id has to pass `dependents`; the changelog
+      and the guide say so.

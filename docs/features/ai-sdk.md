@@ -178,6 +178,7 @@ hook; `extractMemories` checks them on each call and rejects with
 | `instructions` | a string of at most 4,000 characters | none |
 | `maxMemories` | an integer from 1 to 20 | 10 |
 | `timeoutMs` | a positive integer, in ms | 30,000 |
+| `supersedeUnkeyed` | a boolean | `false` |
 | `waitUntil` (middleware only) | a function | none |
 
 Unlike `withMemory`'s `model`, a `"provider/model"` string is accepted:
@@ -199,7 +200,8 @@ Unlike `withMemory`'s `model`, a `"provider/model"` string is accepted:
    (content cut to 500 characters), plus `key` without the prefix when the
    key starts with `extracted:` and the memory is in the exact bound scope:
    only those keys are ones an upsert from here would update. App keys
-   stay hidden, so the model cannot copy one.
+   stay hidden, so the model cannot copy one. A memory the model may
+   supersede also has a short `id` (see [Superseding](#superseding)).
 3. **The model call.** `generateText` with `instructions` (the built-in
    prompt, a "return at most N" line, then any `instructions` under
    "Application guidance:"), a JSON `prompt` of `{ existingMemories,
@@ -215,12 +217,14 @@ Unlike `withMemory`'s `model`, a `"provider/model"` string is accepted:
    left out because not every provider accepts them. `validate` rejects a
    non-object, a kind other than `fact`, `preference`, `instruction` or
    `backstory`, an importance other than `low`, `normal` or `high`, blank
-   content, or a key with no letters or digits; the AI SDK then throws
-   `NoObjectGeneratedError`. Keys are lower-cased and every run of other
+   content, a key with no letters or digits, or a `replaces` that is not an
+   array of strings; the AI SDK then throws `NoObjectGeneratedError`. A
+   missing or `null` `replaces` counts as empty, since not every provider
+   enforces `required`. Keys are lower-cased and every run of other
    characters becomes `_` (at most 64 characters), and content is trimmed.
 5. **Skip.** The last item per key is kept, in first-seen order. Items
-   that would add nothing are dropped (`addsNothing`): content with no
-   whitespace that normalizes to the key (`lives_in_berlin`); and an item
+   that would add nothing are not written (`selectMemories`): content with
+   no whitespace that normalizes to the key (`lives_in_berlin`); and an item
    whose content equals a search result's content after NFKC, lower
    casing, collapsing whitespace and dropping one final period, unless the
    result has the item's own `extracted:` key in the exact bound scope and
@@ -229,18 +233,21 @@ Unlike `withMemory`'s `model`, a `"provider/model"` string is accepted:
    `saveMemory` stored this turn without a key. Only the results the model
    was shown are compared, so no extra read runs. Then the list is cut to
    `maxMemories`, so a skipped item does not take the place of a new one.
-6. **Write.** One `addMany` stores them with key
-   `extracted:<key>` and `source: "extractMemories"`. The keyed upsert
-   (`ON CONFLICT … DO UPDATE` on Postgres; see [scopes.md](./scopes.md))
-   updates a memory with that key in the exact scope in place, keeping its
-   id, so concurrent extractions of one fact end in one memory. An empty
+6. **Write.** `releaseSupersededKeys` first frees keys that superseded
+   memories hold (see [Superseding](#superseding)). Then one `addMany`
+   stores them with key `extracted:<key>` and `source: "extractMemories"`.
+   The keyed upsert (`ON CONFLICT … DO UPDATE` on Postgres; see
+   [scopes.md](./scopes.md)) updates a memory with that key in the exact
+   scope in place, keeping its id, so concurrent extractions of one fact end in one memory. An empty
    list writes nothing.
+7. **Supersede.** The memories each item's `replaces` names are superseded
+   by it; see [Superseding](#superseding).
 
 One `AbortSignal.timeout(timeoutMs)`, combined with the caller's `signal`
-through `AbortSignal.any`, covers the search, the model call and the write.
-When the timer fired and the caller's signal did not, the error becomes a
-`"TIMEOUT"` `MnemocyteError` with the original as `cause`. When the
-caller's signal aborted, an error that is not already `"ABORTED"` (the AI
+through `AbortSignal.any`, covers the search, the model call, the write and
+the superseding. When the timer fired and the caller's signal did not, the
+error becomes a `"TIMEOUT"` `MnemocyteError` with the original as `cause`.
+When the caller's signal aborted, an error that is not already `"ABORTED"` (the AI
 SDK rethrows the abort from the model call as its own error) becomes
 `"ABORTED"` with the original as `cause`, as the search and the write
 already report it.
@@ -251,6 +258,53 @@ nomic) a query-to-document cosine is not comparable to the
 document-to-document cosine of `findDuplicates`; a cut-off also differs
 from one embedding model to another, and a check-then-insert races where
 the keyed upsert does not.
+
+### Superseding
+
+Each item's `replaces` lists the ids of shown memories the new fact makes
+outdated (decision 116). `supersedable` picks the memories that get an id:
+
+- in the exact bound scope, never a shared one;
+- with an `extracted:` key, or without a key when `supersedeUnkeyed` is
+  set. An app's key never qualifies, because the app's next keyed `add`
+  would update the superseded memory and leave it hidden;
+- at most 500 characters long, so the model has seen all of what it
+  replaces.
+
+The ids are `m1`, `m2` and so on, mapped back to the real ones in our code,
+so a model can name only what it was shown; anything else in `replaces` is
+ignored. The prompt asks for a memory only when all of it is outdated: one
+that also says something still true stays.
+
+After the write, `supersede` calls `consolidate({ survivorId,
+supersededIds: [id], mergeTags: false })` once per outdated memory. The
+survivor is the memory just written. When a shown memory in the exact scope
+already holds the fact (`saveMemory` stored the move earlier in the turn,
+or a retry after a failure), that memory is the survivor and nothing is
+written. It then also supersedes the shown memory whose key the item
+reuses, which an upsert would have overwritten, whatever its length. A
+shared memory is never the survivor: a delete at the entity scope could
+then fail on a dependent it cannot see. When only a shared memory holds the
+fact, an item that replaces something is written to the exact scope
+instead of skipped. A memory written or restated in this turn is never
+superseded, whatever `replaces` says, and each memory is superseded once.
+Tags are not merged.
+
+One call per memory means a lost race stops only that memory:
+`"NOT_FOUND"` and `"CONFLICT"` are ignored, since another call deleted or
+superseded a memory first (the client's `onEvent` still reports the failed
+`"consolidate"`). Any other error rejects the extraction with the new
+facts saved. The version of the old memory is not checked, so a change the
+app makes to it during the model call is superseded with it.
+
+A keyed upsert keeps the consolidation link
+([scopes.md](./scopes.md)), so writing a key that a superseded memory still
+holds would leave the new fact hidden. `releaseSupersededKeys` looks up
+each key about to be written that the model was not shown (one `get` per
+key) and sets the key of a superseded holder to `null`; the fact then gets
+a memory of its own. This also covers extracted memories an app
+consolidated itself. A memory superseded between that lookup and the write
+is not caught.
 
 ### In the middleware
 
@@ -315,6 +369,20 @@ extraction after a tool loop and one after `streamText`; a failing
 extraction reaching `onError`; and a `withMemory` model as the extraction
 model, which makes exactly one extraction call with no added context
 (the test fails with the guard removed).
+
+`test/ai-sdk/extraction-supersede.test.ts` covers superseding on the
+in-memory backend: an extracted memory under another key; which memories
+get an id, with and without `supersedeUnkeyed`; unknown ids; a missing or
+malformed `replaces`; memories updated or restated in the same turn; a
+memory that already holds the fact as the survivor, for named memories and
+for a reused key; a fact only a shared memory holds; deleting a survivor;
+a lost race; a failure, `"TIMEOUT"` and `"ABORTED"` with the fact saved,
+and a retry; and the option through the middleware.
+`test/fixtures/extraction-supersede.ts` runs the 1.5 real-app case (a
+`saveMemory` "Alice lives in Berlin.", then a move to Lisbon), with the
+audit event, another entity and `forgetMemory`, and the reuse of a
+superseded memory's key, on PGlite and libSQL (`contract`) and on Postgres
+(`integration`). The model is a mock in all of them.
 
 `test/ai-sdk/tools.test.ts` runs on the in-memory backend: schemas and
 descriptions, the `"CONFIG"` checks, save, search and forget at the bound

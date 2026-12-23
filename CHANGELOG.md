@@ -34,6 +34,27 @@ in [packages/mcp/CHANGELOG.md](packages/mcp/CHANGELOG.md).
   `reembed` reminds you when the installation's migrations are not
   recorded
   ([the steps](docs/guide/postgres.md#switch-to-another-size-with-drizzle-kit)).
+- **Extraction replaces outdated memories.** When a new fact makes an
+  earlier extracted memory outdated, the model can name it and Mnemocyte
+  marks it as superseded, so the two no longer sit side by side. With
+  `supersedeUnkeyed: true` on `save: { model }` or `extractMemories`, this
+  includes memories without a key, such as "Alice lives in Berlin." from
+  `saveMemory` after a move to Lisbon. A memory your app stored with a key
+  is never replaced. If your app deletes extracted memories with `delete`,
+  pass `dependents: "delete"`: without it, deleting one that replaced
+  another throws `"CONFLICT"`
+  ([the guide](docs/guide/ai-sdk.md#replacing-outdated-memories)).
+
+### Fixed
+
+- **Extraction no longer saves a fact into a superseded memory.** When it
+  reused the key of a memory `consolidate` had superseded, the new fact was
+  stored there and search never returned it. It now gets a memory of its
+  own.
+- **Extraction no longer keeps an outdated fact when `saveMemory` stored
+  the new one in the same turn.** It skipped the new fact as already stored
+  and left its own memory with the old one. The old memory is now marked as
+  superseded.
 
 ## [1.8.0] - 2026-12-04
 

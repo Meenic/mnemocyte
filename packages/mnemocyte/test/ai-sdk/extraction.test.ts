@@ -266,7 +266,12 @@ describe("extractMemories", () => {
 		expect(memories.map((item) => item.content)).toEqual(["Lives in Porto."]);
 		const { input } = readRequest(model.doGenerateCalls[1]);
 		expect(input.existingMemories).toEqual([
-			{ key: "home_city", kind: "fact", content: "Lives in Lisbon." },
+			{
+				id: "m1",
+				key: "home_city",
+				kind: "fact",
+				content: "Lives in Lisbon.",
+			},
 		]);
 	});
 

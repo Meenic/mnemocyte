@@ -1131,6 +1131,7 @@ const saveOptions: MemorySaveOptions = {
 	instructions: "Only remember travel details.",
 	maxMemories: 5,
 	timeoutMs: 10_000,
+	supersedeUnkeyed: true,
 	waitUntil: (promise: Promise<void>) => {
 		void promise;
 	},

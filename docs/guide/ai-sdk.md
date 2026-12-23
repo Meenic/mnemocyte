@@ -82,7 +82,8 @@ a rule the model must follow: check what yours saves.
 If you use [extraction](#extracting-memories-with-your-model)
 (`withMemory`'s `save: { model }`), you often do not need `saveMemory`:
 extraction already stores lasting facts after each turn, with keys that
-update when a fact changes, while a `saveMemory` memory stays as written.
+update when a fact changes, while a `saveMemory` memory stays as written
+unless you set [`supersedeUnkeyed`](#replacing-outdated-memories).
 Leave the tool out, or have it save only on request:
 
 ```ts
@@ -368,25 +369,61 @@ new kind or importance is updated.
 | `model` | Required. A model object, or a `"provider/model"` id for the AI SDK's global provider (the AI Gateway by default). A small, fast model is usually enough. |
 | `instructions` | Added after the built-in rules, such as `"Only remember dietary preferences."` At most 4,000 characters. |
 | `maxMemories` | Most memories stored per turn, 1–20. Defaults to 10. |
-| `timeoutMs` | Milliseconds for the whole extraction: the search, the model call and the write. Defaults to 30,000; raise it for local or self-hosted models. |
+| `timeoutMs` | Milliseconds for the whole extraction: the search, the model call and the writes. Defaults to 30,000; raise it for local or self-hosted models. |
+| `supersedeUnkeyed` | Also replace outdated memories that have no key, such as those from `saveMemory`. Defaults to `false`. See [replacing outdated memories](#replacing-outdated-memories). |
 | `waitUntil` | Receives each extraction's promise. Pass your platform's `waitUntil`, or the function may stop before the extraction finishes. |
 
 Extraction never changes the response and never fails it. A failure (the
 model call, output that does not match the schema, the embedder or the
 database, or a timeout as `"TIMEOUT"`) goes to `onError` with
 `phase: "save"`; the promise given to `waitUntil` resolves either way.
-The search and the write also appear in the client's `onEvent` like any
+The search and the writes also appear in the client's `onEvent` like any
 other call.
-
-Extraction only ever updates keys that start with `extracted:`, so it
-cannot overwrite a memory your app stored with a key. It does not update
-memories without one, such as those from `saveMemory`: it skips facts
-they already hold, but a change to one of them is stored as a new memory.
-See [limitations](./limitations.md#extraction).
 
 Passing a model wrapped with `withMemory` as the extraction model is
 safe: the middleware recognises its own extraction calls and leaves them
 alone.
+
+#### Replacing outdated memories
+
+A changed fact usually updates its memory in place, by key. When the old
+fact sits in another memory, the extraction model can say that the new one
+replaces it. Mnemocyte then marks the old memory as superseded, as
+[`consolidate`](./api.md#consolidate) does: it is kept, but left out of
+search, `list` and `context`.
+
+By default this covers only memories extraction stored itself. To include
+memories without a key, such as those from `saveMemory`, turn it on:
+
+```ts
+const model = withMemory({
+  model: openai("gpt-6.1-sol"),
+  memory: user,
+  save: { model: openai("gpt-6.1-mini"), supersedeUnkeyed: true, waitUntil },
+});
+```
+
+With it, "Alice lives in Berlin." from `saveMemory` is replaced when Alice
+says she moved to Lisbon. Without it, the two memories stay side by side.
+
+Some memories are never replaced:
+
+- one your app stored with a key: update it with that key;
+- one shared from a wider scope, when the client is bound to an agent or a
+  session;
+- one longer than 500 characters, which the model sees cut off, unless the
+  model reuses its key.
+
+If replacing fails after the new fact is saved, the new fact stays and the
+error is reported like any other extraction failure. The old memory stays
+too, until a later extraction replaces it. Tags of the old memory are not
+copied to the new one. See [limitations](./limitations.md#extraction).
+
+To delete a memory that replaced others, tell `delete` what to do with
+them: `dependents: "delete"` deletes them too, and `"restore"` brings them
+back. Without it, `delete` throws `"CONFLICT"`
+([`delete`](./api.md#delete-and-deletescope)). `forgetMemory` deletes them
+too.
 
 #### Local models
 
@@ -440,9 +477,10 @@ const model = withMemory({
 It takes `model`, `memory` (a bound client), `prompt` and `text` (as in
 the turn), the options above except `waitUntil`, and an optional `signal`.
 It returns the stored memories, new or updated, and `[]` when there was
-nothing new to store. Unlike the middleware, it throws: `"CONFIG"` for bad
-options or an unbound client, `"TIMEOUT"`, `"ABORTED"` when `signal`
-aborts (during the model call too), the AI SDK's
+nothing new to store. Memories it replaced are not in the list. Unlike the
+middleware, it throws: `"CONFIG"` for bad options or an unbound client,
+`"TIMEOUT"`, `"ABORTED"` when `signal` aborts (during the model call too),
+the AI SDK's
 `NoObjectGeneratedError` for output that does not match the schema, and
 any error of the model, the embedder or the database.
 

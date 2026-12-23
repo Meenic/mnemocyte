@@ -227,11 +227,18 @@ them.
 
 ## Extraction
 
-- **Only its own memories are updated.** Extraction upserts keys prefixed
-  `extracted:`. A memory your app or `saveMemory` wrote is shown to the
-  extraction model, so the fact is not stored again, but it is never
-  changed: when that fact changes, the new version is stored next to the
-  old one.
+- **Only its own memories are replaced by default.** When a fact your app
+  or `saveMemory` stored changes, the new version is stored next to the old
+  one. [`supersedeUnkeyed: true`](./ai-sdk.md#replacing-outdated-memories)
+  lets extraction replace memories without a key; one your app stored with
+  a key always stays.
+- **Replacing depends on the model.** It can miss an outdated memory, or
+  replace one that is still true. It is asked to keep a memory that also
+  says something still true, so "Lives in Berlin and is vegetarian." can
+  stay after a move. How often real models get this right is not measured
+  yet. A replaced memory is kept until you prune it: find it with
+  `list({ includeSuperseded: true })`. Its tags are not copied to the new
+  one, so a search filtered by them finds neither.
 - **Matching depends on the model.** A changed fact updates in place only
   when the model reuses the key it sees. It sees up to 20 memories from a
   search for the user's message; a stored fact the search does not return

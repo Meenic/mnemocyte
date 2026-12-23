@@ -158,10 +158,10 @@ to its PR are listed; entities wait in its Later list.
   `experimental.reembed` switch Postgres and libSQL installations to
   another embedding model, of the same size or another; see
   [features/postgres.md](./features/postgres.md#re-embedding).
-- **Superseding during extraction.** Extraction may name memories it was
-  shown that a new fact replaces, and Mnemocyte supersedes them through
-  `consolidate` in the exact bound scope, so a changed fact no longer
-  sits next to the old one.
+- **Superseding during extraction.** Landed (decision 116): extraction
+  names the memories a new fact replaces, and `consolidate` supersedes
+  them in the exact bound scope; see
+  [features/ai-sdk.md](./features/ai-sdk.md#superseding).
 - **Profiles.** A short description of an entity that is always in the
   prompt: `context` renders it before the search results, and extraction
   and a memory tool keep it current.

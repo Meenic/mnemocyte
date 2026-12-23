@@ -198,7 +198,7 @@ The items, in order:
   `generateMigration`: its `ALTER` changes nothing after the swap, and
   the `DROP INDEX` / `CREATE INDEX` it adds across 2,000 dimensions are
   deleted by hand ([features/postgres.md](./features/postgres.md#re-embedding)).
-- [ ] `feat/extraction-supersede`: extraction may name the memories it
+- [x] `feat/extraction-supersede`: extraction may name the memories it
   was shown that a new fact replaces, and Mnemocyte supersedes them with
   `consolidate` in the exact bound scope. Choice: only `extracted:`
   memories by default, with an opt-in for app and `saveMemory` ones
@@ -208,6 +208,14 @@ The items, in order:
   unasked, and the move to Lisbon became a second memory beside it.
   Number: LongMemEval's
   knowledge-update questions.
+  Decided (decision 116): only `extracted:` memories by default;
+  `supersedeUnkeyed` adds the ones without a key, `saveMemory`'s
+  included, and an app's keyed memories are never superseded.
+  Landed: unit, contract (PGlite, libSQL) and integration (Postgres 18
+  and 17, postgres.js) tests cover the Berlin to Lisbon case with a mock
+  model ([features/ai-sdk.md](./features/ai-sdk.md#superseding)). How
+  often real models fill `replaces` correctly is not measured; the number
+  waits for the eval harness.
 - [ ] `feat/profiles`: a short description of an entity that `context`
   renders before the search results, kept current by extraction and an
   `updateProfile` memory tool. Choice of shape: a JSON document with a

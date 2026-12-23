@@ -31,6 +31,13 @@ export interface ExtractMemoriesOptions {
 	 * take before it fails with `"TIMEOUT"`. @defaultValue `30000`
 	 */
 	readonly timeoutMs?: number | undefined;
+	/**
+	 * Also let extraction supersede memories without a key in the bound scope,
+	 * such as the ones `saveMemory` stored, when a new fact makes them
+	 * outdated. A memory your app stored with a key is never superseded.
+	 * @defaultValue `false`: only memories extraction stored
+	 */
+	readonly supersedeUnkeyed?: boolean | undefined;
 }
 
 /** Input of {@link extractMemories}. */
@@ -64,6 +71,8 @@ interface ExtractedMemory {
 	content: string;
 	kind: ExtractedKind;
 	importance: ExtractedImportance;
+	/** Refs of the shown memories it makes outdated. */
+	replaces: string[];
 }
 
 interface ExtractionOutput {
@@ -76,6 +85,7 @@ export interface ResolvedExtractionOptions {
 	readonly instructions: string | undefined;
 	readonly maxMemories: number;
 	readonly timeoutMs: number;
+	readonly supersedeUnkeyed: boolean;
 }
 
 /** `source` of every memory extraction writes. */
@@ -121,7 +131,7 @@ const IMPORTANCE_LEVELS: readonly ExtractedImportance[] = [
 const SYSTEM_PROMPT = `You extract long-term memories about the user from one turn of a conversation between the user and an AI assistant.
 
 The input is JSON with:
-- existingMemories: what is already stored about the user. Some have a key.
+- existingMemories: what is already stored about the user. Some have a key, and some have an id.
 - conversation.previousAssistantMessage: what the assistant said before the user's message, for context.
 - conversation.userMessage: the user's message in this turn.
 - conversation.assistantResponse: the assistant's answer, for context.
@@ -131,8 +141,9 @@ Rules:
 - Do not save small talk, questions, one-off requests, details of the current task that will not matter in later conversations, or anything the user asked not to remember.
 - Never save secrets: passwords, API keys, access tokens, payment card or bank account numbers, or government id numbers.
 - Write each memory as one short, standalone sentence about the user, in the language the user wrote in, for example "Lives in Lisbon." or "Prefers answers without emoji."
-- If an existing memory already says the same thing, do not return it.
+- If an existing memory already says the same thing, do not return it, unless it makes another existing memory with an id outdated: then return it again with replaces.
 - If the user changed something an existing memory with a key states, return the new version with that same key. Otherwise give each memory a new short snake_case key that names what it is about, such as home_city or preferred_language.
+- replaces lists the ids of the existing memories that the new memory makes completely outdated, for example the id of "Lives in Berlin." when the user moved to Lisbon. List a memory only when it cannot be true together with the new one, and never when it also says something that is still true. Leave out a memory whose key you reuse. Usually replaces is an empty array.
 - A key names the topic, never the value: home_city, not lives_in_berlin. The content is the sentence, never the key.
 - kind is one of: fact (a stable statement about the user), preference (how they like things done), instruction (a standing request for how the assistant should respond), backstory (long-lived background about their life or work).
 - importance is low, normal or high. Use high only for things the assistant must not get wrong, such as allergies.
@@ -168,10 +179,18 @@ export function resolveExtractionOptions(
 	assertKnownKeys(
 		name,
 		options,
-		["model", "instructions", "maxMemories", "timeoutMs", ...otherKeys],
+		[
+			"model",
+			"instructions",
+			"maxMemories",
+			"timeoutMs",
+			"supersedeUnkeyed",
+			...otherKeys,
+		],
 		{ timeout: "timeoutMs" },
 	);
-	const { model, instructions, maxMemories, timeoutMs } = options;
+	const { model, instructions, maxMemories, timeoutMs, supersedeUnkeyed } =
+		options;
 	if (!isModel(model)) {
 		throw configError(
 			name,
@@ -208,6 +227,9 @@ export function resolveExtractionOptions(
 	) {
 		throw configError(name, "timeoutMs must be a positive integer.");
 	}
+	if (supersedeUnkeyed !== undefined && typeof supersedeUnkeyed !== "boolean") {
+		throw configError(name, "supersedeUnkeyed must be a boolean.");
+	}
 	return {
 		model,
 		instructions:
@@ -216,6 +238,7 @@ export function resolveExtractionOptions(
 				: instructions,
 		maxMemories: maxMemories ?? DEFAULT_MAX_MEMORIES,
 		timeoutMs: timeoutMs ?? DEFAULT_TIMEOUT_MS,
+		supersedeUnkeyed: supersedeUnkeyed ?? false,
 	};
 }
 
@@ -298,23 +321,58 @@ function sameScope(memory: MemoryWithScore, bound: BoundMemoryClient): boolean {
 	);
 }
 
+/** Whether `memory` has an extracted key that an upsert from here updates. */
+function hasOwnKey(memory: MemoryWithScore, bound: BoundMemoryClient): boolean {
+	return (
+		memory.key?.startsWith(EXTRACTED_KEY_PREFIX) === true &&
+		sameScope(memory, bound)
+	);
+}
+
 /**
- * An existing memory as the model sees it. Only extracted keys in the bound
- * scope are shown: those are the keys an upsert from here would update.
+ * The shown memories a new fact may supersede, by the short ref the model
+ * sees as their id. Left out: other scopes, app keys (a later keyed `add`
+ * would update the hidden memory) and content the model sees cut off.
+ */
+function supersedable(
+	shown: readonly MemoryWithScore[],
+	bound: BoundMemoryClient,
+	supersedeUnkeyed: boolean,
+): Map<string, string> {
+	const refs = new Map<string, string>();
+	for (const memory of shown) {
+		const allowed =
+			memory.key === null
+				? supersedeUnkeyed && sameScope(memory, bound)
+				: hasOwnKey(memory, bound);
+		if (allowed && memory.content.length <= EXISTING_CONTENT_LENGTH) {
+			refs.set(`m${refs.size + 1}`, memory.id);
+		}
+	}
+	return refs;
+}
+
+/**
+ * The existing memories as the model sees them. Only extracted keys in the
+ * bound scope are shown: those are the keys an upsert from here would update.
  */
 function describeExisting(
-	memory: MemoryWithScore,
+	shown: readonly MemoryWithScore[],
 	bound: BoundMemoryClient,
-): Record<string, string> {
-	const key =
-		memory.key?.startsWith(EXTRACTED_KEY_PREFIX) && sameScope(memory, bound)
-			? memory.key.slice(EXTRACTED_KEY_PREFIX.length)
-			: undefined;
-	return {
-		...(key === undefined ? {} : { key }),
-		kind: memory.kind,
-		content: head(memory.content, EXISTING_CONTENT_LENGTH),
-	};
+	refs: ReadonlyMap<string, string>,
+): Record<string, string>[] {
+	const refById = new Map([...refs].map(([ref, id]) => [id, ref]));
+	return shown.map((memory) => {
+		const ref = refById.get(memory.id);
+		return {
+			...(ref === undefined ? {} : { id: ref }),
+			...(memory.key !== null && hasOwnKey(memory, bound)
+				? { key: memory.key.slice(EXTRACTED_KEY_PREFIX.length) }
+				: {}),
+			kind: memory.kind,
+			content: head(memory.content, EXISTING_CONTENT_LENGTH),
+		};
+	});
 }
 
 /** Lower-case snake_case, at most 64 characters, or `""`. */
@@ -355,6 +413,8 @@ function validateOutput(value: unknown): Validation<ExtractionOutput> {
 			return invalid(`memories[${index}] must be an object.`);
 		}
 		const { key, content, kind, importance } = item;
+		// Not every provider enforces `required`.
+		const replaces = item.replaces ?? [];
 		if (typeof key !== "string" || normalizeKey(key).length === 0) {
 			return invalid(`memories[${index}].key must be a snake_case name.`);
 		}
@@ -369,11 +429,18 @@ function validateOutput(value: unknown): Validation<ExtractionOutput> {
 				`memories[${index}].importance must be ${IMPORTANCE_LEVELS.join(", ")}.`,
 			);
 		}
+		if (
+			!Array.isArray(replaces) ||
+			!replaces.every((ref) => typeof ref === "string")
+		) {
+			return invalid(`memories[${index}].replaces must be an array of ids.`);
+		}
 		memories.push({
 			key: normalizeKey(key),
 			content: content.trim(),
 			kind,
 			importance,
+			replaces,
 		});
 	}
 	return { success: true, value: { memories } };
@@ -405,8 +472,14 @@ const OUTPUT_SCHEMA = jsonSchema<ExtractionOutput>(
 						},
 						kind: { type: "string", enum: [...KINDS] },
 						importance: { type: "string", enum: [...IMPORTANCE_LEVELS] },
+						replaces: {
+							type: "array",
+							description:
+								"Ids of the existing memories this one makes outdated. Usually empty.",
+							items: { type: "string" },
+						},
 					},
-					required: ["key", "content", "kind", "importance"],
+					required: ["key", "content", "kind", "importance", "replaces"],
 					additionalProperties: false,
 				},
 			},
@@ -431,24 +504,26 @@ function normalizeContent(content: string): string {
 		.trimEnd();
 }
 
+/** Whether `item`'s content is only its key (`lives_in_berlin`). */
+function isOnlyKey(item: ExtractedMemory): boolean {
+	return !/\s/.test(item.content) && normalizeKey(item.content) === item.key;
+}
+
 /**
- * Whether storing `item` would add nothing: content that is only its key
- * (`lives_in_berlin`), a memory the model was shown returned unchanged under
- * its own key, or the content of a shown memory under another key or none
- * (a fact `saveMemory` stored this turn). A shown memory under the same key
- * with a new kind or importance is an update and is kept.
+ * The shown memories that already hold `item`, so storing it would add
+ * nothing: one returned unchanged under its own key, or the same content
+ * under another key or none (a fact `saveMemory` stored this turn). A shown
+ * memory under the same key with a new kind or importance is an update, not
+ * a match.
  */
-function addsNothing(
+function alreadyStored(
 	item: ExtractedMemory,
 	shown: readonly MemoryWithScore[],
 	bound: BoundMemoryClient,
-): boolean {
-	if (!/\s/.test(item.content) && normalizeKey(item.content) === item.key) {
-		return true;
-	}
+): MemoryWithScore[] {
 	const content = normalizeContent(item.content);
 	const key = `${EXTRACTED_KEY_PREFIX}${item.key}`;
-	return shown.some((memory) => {
+	return shown.filter((memory) => {
 		if (normalizeContent(memory.content) !== content) {
 			return false;
 		}
@@ -460,23 +535,148 @@ function addsNothing(
 	});
 }
 
+/** A memory that holds a fact from the turn, and the ids it replaces. */
+interface Replacement {
+	readonly survivorId: string;
+	readonly supersededIds: readonly string[];
+}
+
+interface Selection {
+	/** Items to store, with the ids they replace. */
+	readonly write: { item: ExtractedMemory; supersededIds: string[] }[];
+	/** Shown memories in the bound scope that already hold an item. */
+	readonly stored: Replacement[];
+}
+
 /**
- * The last occurrence of each key, in first-seen order, without the items
- * that would add nothing ({@link addsNothing}), at most `limit`.
+ * The ids `item` makes outdated: the shown memories it names, and the one
+ * whose key it reuses for new content. Unknown refs are dropped.
+ */
+function outdatedIds(
+	item: ExtractedMemory,
+	shown: readonly MemoryWithScore[],
+	bound: BoundMemoryClient,
+	refs: ReadonlyMap<string, string>,
+): string[] {
+	const key = `${EXTRACTED_KEY_PREFIX}${item.key}`;
+	const content = normalizeContent(item.content);
+	return [
+		...item.replaces.flatMap((ref) => refs.get(ref) ?? []),
+		...shown
+			.filter(
+				(memory) =>
+					memory.key === key &&
+					sameScope(memory, bound) &&
+					normalizeContent(memory.content) !== content,
+			)
+			.map((memory) => memory.id),
+	];
+}
+
+/**
+ * The last occurrence of each key, in first-seen order, split into items to
+ * store (at most `limit`) and items a shown memory already holds. An item
+ * only a shared memory holds is stored when it replaces something, since a
+ * shared memory cannot be the survivor.
  */
 function selectMemories(
 	memories: readonly ExtractedMemory[],
 	limit: number,
 	shown: readonly MemoryWithScore[],
 	bound: BoundMemoryClient,
-): ExtractedMemory[] {
+	refs: ReadonlyMap<string, string>,
+): Selection {
 	const byKey = new Map<string, ExtractedMemory>();
 	for (const memory of memories) {
 		byKey.set(memory.key, memory);
 	}
-	return [...byKey.values()]
-		.filter((memory) => !addsNothing(memory, shown, bound))
-		.slice(0, limit);
+	const write: Selection["write"] = [];
+	const stored: Replacement[] = [];
+	for (const item of byKey.values()) {
+		if (isOnlyKey(item)) {
+			continue;
+		}
+		const matches = alreadyStored(item, shown, bound);
+		const supersededIds = outdatedIds(item, shown, bound, refs);
+		const survivor = matches.find((memory) => sameScope(memory, bound));
+		if (survivor) {
+			stored.push({ survivorId: survivor.id, supersededIds });
+		} else if (matches.length === 0 || supersededIds.length > 0) {
+			write.push({ item, supersededIds });
+		}
+	}
+	return { write: write.slice(0, limit), stored };
+}
+
+/** Run `step`, ignoring that another call deleted or superseded its memory. */
+async function ignoreRace(step: Promise<unknown>): Promise<void> {
+	try {
+		await step;
+	} catch (error) {
+		if (
+			!isMnemocyteError(error) ||
+			(error.code !== "NOT_FOUND" && error.code !== "CONFLICT")
+		) {
+			throw error;
+		}
+	}
+}
+
+/**
+ * Take the keys about to be written away from superseded memories: an upsert
+ * keeps the consolidation link, so the new fact would stay hidden. Keys the
+ * model was shown belong to active memories.
+ */
+async function releaseSupersededKeys(
+	items: readonly ExtractedMemory[],
+	shown: readonly MemoryWithScore[],
+	bound: BoundMemoryClient,
+	signal: AbortSignal,
+): Promise<void> {
+	const active = new Set(
+		shown
+			.filter((memory) => hasOwnKey(memory, bound))
+			.map((memory) => memory.key),
+	);
+	for (const item of items) {
+		const key = `${EXTRACTED_KEY_PREFIX}${item.key}`;
+		if (active.has(key)) {
+			continue;
+		}
+		const holder = await bound.get({ key, signal });
+		if (holder && holder.supersededBy !== null) {
+			await ignoreRace(bound.update({ id: holder.id, key: null, signal }));
+		}
+	}
+}
+
+/**
+ * Supersede the memories each replacement names, except ones that hold a
+ * fact from this turn and ones already superseded here.
+ * One call per memory, so a lost race does not keep the others.
+ */
+async function supersede(
+	replacements: readonly Replacement[],
+	bound: BoundMemoryClient,
+	signal: AbortSignal,
+): Promise<void> {
+	const settled = new Set(replacements.map((item) => item.survivorId));
+	for (const { survivorId, supersededIds } of replacements) {
+		for (const id of supersededIds) {
+			if (settled.has(id)) {
+				continue;
+			}
+			settled.add(id);
+			await ignoreRace(
+				bound.consolidate({
+					survivorId,
+					supersededIds: [id],
+					mergeTags: false,
+					signal,
+				}),
+			);
+		}
+	}
 }
 
 function combineSignals(
@@ -503,6 +703,12 @@ function combineSignals(
  * of a shown memory under another key (such as one `saveMemory` stored this
  * turn). A shown memory under the same key with a new kind or importance is
  * updated.
+ *
+ * The model may also name shown memories that a new fact makes outdated.
+ * Those are superseded by it through `consolidate`: only memories extraction
+ * stored in the bound scope, and with `supersedeUnkeyed` also ones without a
+ * key. `delete` then needs `dependents` to delete the new one. When superseding fails after the new facts are saved, they stay saved
+ * and the error is thrown.
  *
  * Returns the stored memories (new or updated); `[]` when the model found
  * nothing new or the prompt has no user text. Fails with `"TIMEOUT"` after
@@ -588,6 +794,7 @@ export async function runExtraction(
 			trackAccess: false,
 			signal,
 		});
+		const refs = supersedable(existing, memory, input.supersedeUnkeyed);
 		const { output } = await generateText({
 			model: input.model,
 			instructions:
@@ -595,9 +802,7 @@ export async function runExtraction(
 					? `${SYSTEM_PROMPT}\n- Return at most ${maxMemories} memories.`
 					: `${SYSTEM_PROMPT}\n- Return at most ${maxMemories} memories.\n\nApplication guidance:\n${input.instructions}`,
 			prompt: JSON.stringify({
-				existingMemories: existing.map((found) =>
-					describeExisting(found, memory),
-				),
+				existingMemories: describeExisting(existing, memory, refs),
 				conversation: {
 					previousAssistantMessage: turn.previous,
 					userMessage: turn.user,
@@ -612,25 +817,41 @@ export async function runExtraction(
 			abortSignal: signal,
 			providerOptions: { [EXTRACTION_MARKER]: { extraction: true } },
 		});
-		const selected = selectMemories(
+		const { write, stored } = selectMemories(
 			output.memories,
 			maxMemories,
 			existing,
 			memory,
+			refs,
 		);
-		if (selected.length === 0) {
-			return [];
+		let added: Memory[] = [];
+		if (write.length > 0) {
+			const items = write.map(({ item }) => item);
+			await releaseSupersededKeys(items, existing, memory, signal);
+			added = await memory.addMany({
+				memories: items.map((item) => ({
+					key: `${EXTRACTED_KEY_PREFIX}${item.key}`,
+					content: item.content,
+					kind: item.kind,
+					importance: item.importance,
+					source: EXTRACTION_SOURCE,
+				})),
+				signal,
+			});
 		}
-		return await memory.addMany({
-			memories: selected.map((extracted) => ({
-				key: `${EXTRACTED_KEY_PREFIX}${extracted.key}`,
-				content: extracted.content,
-				kind: extracted.kind,
-				importance: extracted.importance,
-				source: EXTRACTION_SOURCE,
-			})),
+		await supersede(
+			[
+				// addMany returns the memories in input order.
+				...added.map((saved, index) => ({
+					survivorId: saved.id,
+					supersededIds: write[index]?.supersededIds ?? [],
+				})),
+				...stored,
+			],
+			memory,
 			signal,
-		});
+		);
+		return added;
 	} catch (error) {
 		if (timer.aborted && input.signal?.aborted !== true) {
 			throw new MnemocyteError({

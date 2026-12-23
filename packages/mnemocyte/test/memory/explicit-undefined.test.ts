@@ -653,6 +653,7 @@ describe("AI SDK options", () => {
 			instructions: undefined,
 			maxMemories: undefined,
 			timeoutMs: undefined,
+			supersedeUnkeyed: undefined,
 			signal: undefined,
 		});
 		expect(stored.map((item) => item.content)).toEqual(["Lives in Lisbon."]);
